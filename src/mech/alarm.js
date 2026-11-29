@@ -16,33 +16,6 @@ const RAISED = 3.3; // bottom of a raised portcullis
 // floor of the gate passage: level, then ramping down to the outer ward
 const passFloor = (x) => (x <= 28 ? 0 : (-1.5 * (x - 28)) / (GH.x1 + GH.towerR - 28));
 
-let audio = null;
-/** A struck bell: a few inharmonic partials dying away. */
-function strike(gain = 0.5) {
-  try {
-    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-    if (audio.state === 'suspended') audio.resume();
-    const t = audio.currentTime;
-    const out = audio.createGain();
-    out.gain.value = gain;
-    out.connect(audio.destination);
-    for (const [f, a, d] of [[420, 0.5, 2.6], [840 * 1.19, 0.3, 1.7], [420 * 2.0, 0.22, 2.0], [420 * 2.7, 0.15, 1.1], [420 * 0.5, 0.25, 3.2]]) {
-      const o = audio.createOscillator();
-      const g = audio.createGain();
-      o.frequency.value = f;
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(a, t + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + d);
-      o.connect(g);
-      g.connect(out);
-      o.start(t);
-      o.stop(t + d + 0.05);
-    }
-  } catch (_) {
-    /* no sound available: the bell still swings */
-  }
-}
-
 export class Alarm extends Mechanism {
   constructor(app) {
     super(app, { id: 'alarm', name: 'Alarm bell & portcullises', room: 'gatehouse', hint: 'Click to ring the alarm, or to work the portcullises' });
@@ -195,9 +168,15 @@ export class Alarm extends Mechanism {
     const before = this.drop;
     if (this.goal > this.drop) this.drop = Math.min(1, this.drop + dt * 0.9);
     else if (this.goal < this.drop) this.drop = Math.max(0, this.drop - dt * 0.12);
+    const gatePos = [GROOVES[1], 1.5, -1];
     if (before < 1 && this.drop >= 1) {
-      strike(0.12);
+      this.app.audio.play('clank', { pos: gatePos, gain: 1.2 });
       this.bump();
+    }
+    // chains running over the drum while they move
+    if (this.drop !== before && t - (this._chainT ?? 0) > (this.goal > 0.5 ? 0.07 : 0.2)) {
+      this._chainT = t;
+      this.app.audio.play('chain', { pos: gatePos, gain: 0.8 });
     }
     if (before > 0 && this.drop <= 0) this.bump();
     // the bell swings while the alarm is up, and strikes each time it swings out
@@ -205,7 +184,12 @@ export class Alarm extends Mechanism {
     const amp = ring ? Math.min(1, (t - this.ringT) * 1.5) : 0;
     this.swing += ((ring ? 0.9 : 0) - this.swing) * Math.min(1, dt * 1.5);
     const a = Math.sin((t - this.ringT) * 4.2) * this.swing;
-    if (ring && Math.abs(a) > 0.75 * this.swing && Math.abs(this._lastA ?? 0) <= 0.75 * this.swing && amp > 0.3) strike(0.35);
+    if (ring && Math.abs(a) > 0.75 * this.swing && Math.abs(this._lastA ?? 0) <= 0.75 * this.swing && amp > 0.3) {
+      // heard all over the castle, as it was meant to be: never fainter than a third
+      const b = this.bell.position;
+      this.app.audio.play('bell', { pos: [b.x, b.y, b.z], gain: 0.5 });
+      this.app.audio.play('bell', { gain: 0.16 });
+    }
     this._lastA = a;
     this.bell.rotation.x = a;
     this._place();

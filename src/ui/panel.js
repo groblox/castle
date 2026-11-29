@@ -62,6 +62,7 @@ export class Panel {
       if (!a) return;
       e.preventDefault();
       const [type, id] = a.dataset.go.split(':');
+      if (type !== 'sources') app.tour(false);
       if (type === 'follow') {
         const c = this.current;
         if (c && c.actor) app.follow(app.following === c.actor ? null : c.actor);
@@ -90,7 +91,7 @@ export class Panel {
   _also(note) {
     if (!note.also || !note.also.length) return '';
     const items = note.also.map(({ type, id }) => {
-      const name = type === 'mech' ? `${this.app.mechs[id]?.name ?? id} (working)` : GLOSSARY[id]?.term ?? id;
+      const name = type === 'mech' ? `${this.app.mechs[id]?.name ?? id} (working)` : type === 'room' ? ROOM_BY_ID[id]?.name ?? id : GLOSSARY[id]?.term ?? id;
       return `<li><a data-go="${type}:${id}">${esc(name)}</a></li>`;
     });
     return `<h3>See also</h3><ul class="links">${items.join('')}</ul>`;

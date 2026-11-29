@@ -139,6 +139,22 @@ function system(emitters, count, params) {
   quad.setAttribute('aEmit', new THREE.InstancedBufferAttribute(emit, 3));
   quad.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4));
   quad.instanceCount = n;
+  // bounding sphere over the full particle plume so off-screen fires, smoke and glows are frustum-culled
+  const box = new THREE.Box3();
+  const [wx, wz] = params.wind ?? [0, 0];
+  const padXZ = (params.spread ?? 0) * 1.4 + (params.wobble ?? 0.2) + Math.max(params.size0 ?? 0, params.size1 ?? 0) * 0.65;
+  const padY = Math.max(params.size0 ?? 0, params.size1 ?? 0) * 0.65;
+  const rise = (params.rise ?? 0) * 1.25;
+  const minX = Math.min(0, wx) - padXZ;
+  const maxX = Math.max(0, wx) + padXZ;
+  const minZ = Math.min(0, wz) - padXZ;
+  const maxZ = Math.max(0, wz) + padXZ;
+  const v = new THREE.Vector3();
+  for (const e of emitters) {
+    box.expandByPoint(v.set(e[0] + minX - jitter[0] * 0.5, e[1] - padY - jitter[1] * 0.5, e[2] + minZ - jitter[2] * 0.5));
+    box.expandByPoint(v.set(e[0] + maxX + jitter[0] * 0.5, e[1] + rise + padY + jitter[1] * 0.5, e[2] + maxZ + jitter[2] * 0.5));
+  }
+  quad.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
   const mat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: vertex,
@@ -173,7 +189,8 @@ function system(emitters, count, params) {
     mat.blendDst = THREE.OneFactor;
   }
   const mesh = new THREE.Mesh(quad, mat);
-  mesh.frustumCulled = false;
+  mesh.frustumCulled = true;
+  mesh.visible = (params.on ?? 1) > 0.001;
   mesh.renderOrder = params.order ?? 1;
   return mesh;
 }
@@ -236,9 +253,15 @@ export class Effects {
   }
   setOn(name, on) {
     const m = this.byName[name];
-    if (m) m.material.uniforms.uOn.value = on;
+    if (m) {
+      m.material.uniforms.uOn.value = on;
+      m.visible = on > 0.001;
+    }
     const s = this.byName[`${name}:sparks`];
-    if (s) s.material.uniforms.uOn.value = on;
+    if (s) {
+      s.material.uniforms.uOn.value = on;
+      s.visible = on > 0.001;
+    }
   }
   setLight(index, on) {
     const L = this.lights.find((l) => l.index === index);
@@ -252,7 +275,10 @@ export class Effects {
     for (const name of this.duskOnly) {
       for (const n of [name, `${name}:sparks`]) {
         const m = this.byName[n];
-        if (m) m.material.uniforms.uOn.value = dusk;
+        if (m) {
+          m.material.uniforms.uOn.value = dusk;
+          m.visible = dusk > 0.001;
+        }
       }
     }
     for (const L of this.lights) {

@@ -31,20 +31,51 @@ export class CutawayControls {
     this.dragging = null;
     this.enabled = true;
     this.onUserMove = null;
+    this.shiftX = 0; // the picture's middle, as a fraction of the width right of centre (see App._lens)
     this._bind();
   }
 
   _bind() {
     const el = this.dom;
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+    // touch: one finger orbits (below); a second turns the gesture into pinch-zoom and two-finger pan
+    const touches = new Map();
+    let pinch = null;
+    const spread = () => {
+      const [a, b] = [...touches.values()];
+      return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
     el.addEventListener('pointerdown', (e) => {
       if (!this.enabled) return;
+      if (e.pointerType === 'touch') {
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touches.size > 2) return;
+        if (touches.size === 2) {
+          pinch = spread();
+          this.dragging = { mode: 'pinch', id: e.pointerId, moved: true, captured: false, x: 0, y: 0 };
+          this.flight = null;
+          el.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
       const pan = e.button === 2 || e.button === 1 || e.shiftKey;
       this.dragging = { mode: pan ? 'pan' : 'orbit', x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, id: e.pointerId, moved: false };
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
+      if (touches.has(e.pointerId)) {
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinch && touches.size === 2) {
+          const now = spread();
+          this.zoomAt(now.x, now.y, pinch.d / now.d);
+          this.panScreen(now.x - pinch.x, now.y - pinch.y);
+          pinch = now;
+          this.onUserMove && this.onUserMove();
+          return;
+        }
+      }
       const d = this.dragging;
+      if (d && d.mode === 'pinch') return;
       if (!d || d.captured) return;
       const dx = e.clientX - d.x;
       const dy = e.clientY - d.y;
@@ -62,7 +93,11 @@ export class CutawayControls {
       this.onUserMove && this.onUserMove();
     });
     const end = (e) => {
-      if (this.dragging && this.dragging.id === e.pointerId) {
+      touches.delete(e.pointerId);
+      if (touches.size < 2) pinch = null;
+      // lifting one finger of a pinch ends the gesture; the other must lift before a new orbit starts
+      if (this.dragging && this.dragging.mode === 'pinch' && touches.size === 0) this.dragging = null;
+      if (this.dragging && this.dragging.id === e.pointerId && this.dragging.mode !== 'pinch') {
         try {
           el.releasePointerCapture(e.pointerId);
         } catch (_) {
@@ -122,7 +157,7 @@ export class CutawayControls {
     const real = nd / old;
     // move the target towards the point under the cursor (on the target's depth plane)
     const rect = this.dom.getBoundingClientRect();
-    const nx = ((cx - rect.left) / rect.width) * 2 - 1;
+    const nx = ((cx - rect.left) / rect.width) * 2 - 1 - this.shiftX;
     const ny = -((cy - rect.top) / rect.height) * 2 + 1;
     const halfH = Math.tan((this.camera.fov * DEG) / 2) * old;
     const halfW = halfH * this.camera.aspect;

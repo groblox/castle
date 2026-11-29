@@ -13,6 +13,7 @@ import { Horse } from './animals.js';
 import { Beast, Goose, Bird } from './creatures.js';
 import { carried } from './propsCarried.js';
 import { partGeo, figureMaterial, mesh, rig } from './parts.js';
+import { runFlying, still } from './lod.js';
 
 // The rest of the people: the king and his household in the north-west
 // tower, the garrison in the north-east tower, at the gate and at drill,
@@ -237,7 +238,7 @@ export function buildHousehold({ scene, add, fig }) {
   // ---- the gate: two men of the watch ---------------------------------------
   const guard1 = add('gateGuard1', fig(soldier({ cross: 0xb0302a }), 'gateGuard', 'gatehouse'), [
     { pose: 'guard', face: W, dur: 14 },
-    { go: [[18.2, -4.6]], pose: 'sentry', speed: 0.6 },
+    { go: [[18.2, -3.5]], pose: 'sentry', speed: 0.6 }, // not further north: stacked stores stand at z -4.5
     { pose: 'sentry', params: { moving: false }, face: W, dur: 6 },
     { go: [[18.3, -2.5]], pose: 'sentry', speed: 0.6 },
   ], { start: [18.3, -2.5], heading: W });
@@ -417,10 +418,11 @@ export function buildHousehold({ scene, add, fig }) {
   }
   for (const d of doves) {
     rig(d.root);
+    still(d.root);
     scene.add(d.root);
   }
   updaters.push((t) => {
-    for (const d of doves) d.update(t);
+    for (let i = 0; i < doves.length; i++) runFlying(doves[i], t, i + 32);
   });
 
   // ---- archers at the butts -------------------------------------------------

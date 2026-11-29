@@ -19,7 +19,7 @@ import {
 const RUBBLE = 0xcbb286; // golden calcarenite rubble, as in photographs
 const ASHLAR = 0xd8c49c;
 const WALKWAY = 0xc9b48e;
-const TURF = 0xa3ab6a;
+const TURF = 0xb8a574; // parched pasture: red above green, so the shader treats it as bare earth
 const EARTH = 0xc4a97e;
 const FOUND = -0.8; // walls go a little below the ground line
 
@@ -137,12 +137,13 @@ function terrain(b) {
       const atSpring = Math.hypot(cx - SPRING.x, cz - SPRING.z) < 5.5;
       const bare = inCourt || onTrack || atSpring;
       const tint = new THREE.Color(bare ? EARTH : TURF).multiplyScalar(0.94 + 0.1 * r());
-      if (!bare && r() < 0.3) tint.lerp(new THREE.Color(0xb8b070), 0.35); // drier, yellowing patches
+      if (!bare && r() < 0.3) tint.lerp(new THREE.Color(0xa88e60), 0.4); // patches of baked, reddish earth
       const label = inCourt ? lab('court', 'court') : onTrack ? lab('track') : lab('turf');
       const group = inCourt ? G.court : G.terrain;
       b.with({ kind: K.GROUND, color: tint.getHex(), group, label }, () => {
         for (const tri of [[[xa, za], [xb, za], [xb, zb]], [[xa, za], [xb, zb], [xa, zb]]]) {
-          b.loft(tri.map(([px, pz]) => V(px, rockTop, pz)), tri.map(([px, pz]) => V(px, groundY(px, pz), pz)));
+          // 3 cm under the nominal ground, so the gate sill, paving and wall feet laid at ground level lie clear above it rather than fighting it for the depth
+          b.loft(tri.map(([px, pz]) => V(px, rockTop, pz)), tri.map(([px, pz]) => V(px, groundY(px, pz) - 0.03, pz)));
         }
       });
     }
@@ -606,17 +607,18 @@ function landscape(b) {
       fn(x, z, groundY(x, z), k++);
     }
   };
-  // holm oaks and wild olives scattered over the pasture
-  b.with({ group: G.land, label: lab('holmOak') }, () => place(16, (x, z, gy, i) => tree(b, x, gy, z, 5.5 + r() * 3, 200 + i, { leaf: 0x4e6234, bark: 0x5a4c3e, lean: 0.05, lumps: 12 })));
-  b.with({ group: G.land, label: lab('wildOlive') }, () => place(10, (x, z, gy, i) => tree(b, x, gy, z, 3.5 + r() * 1.5, 300 + i, { leaf: 0x8a9670, bark: 0x6a6052, lean: 0.12, lumps: 8 })));
-  b.with({ group: G.land, label: lab('lentisk') }, () => place(30, (x, z, gy, i) => bush(b, x, gy, z, 0.9 + r() * 0.7, 400 + i, 0x55683a)));
+  // dry country: a few holm oaks and wild olives, scrub, stones and dry tussocks
+  b.with({ group: G.land, label: lab('holmOak') }, () => place(4, (x, z, gy, i) => tree(b, x, gy, z, 5.5 + r() * 3, 200 + i, { leaf: 0x56653a, bark: 0x5a4c3e, lean: 0.05, lumps: 12 })));
+  b.with({ group: G.land, label: lab('wildOlive') }, () => place(6, (x, z, gy, i) => tree(b, x, gy, z, 3.5 + r() * 1.5, 300 + i, { leaf: 0x949a74, bark: 0x6a6052, lean: 0.12, lumps: 8 })));
+  b.with({ group: G.land, label: lab('lentisk') }, () => place(16, (x, z, gy, i) => bush(b, x, gy, z, 0.8 + r() * 0.6, 400 + i, 0x6b7040)));
+  b.with({ group: G.land, label: lab('stones') }, () => place(26, (x, z, gy, i) => boulder(b, x, gy, z, 0.5 + r() * 0.9, 600 + i, 0xb3a68c)));
   b.with({ group: G.land, label: lab('palmetto') }, () => place(24, (x, z, gy, i) => {
     for (let j = 0; j < 7; j++) {
       const a = (j / 7) * Math.PI * 2 + i;
       b.with({ kind: K.LEAF, color: 0x6f8a4a }, () => beam(b, v3(x, gy, z), v3(x + Math.cos(a) * 0.7, gy + 0.75, z + Math.sin(a) * 0.7), 0.16, 0.02));
     }
   }));
-  b.with({ group: G.land, label: lab('thistle') }, () => place(140, (x, z, gy, i) => tuft(b, x, gy, z, 0.35 + r() * 0.45, 500 + i, r() < 0.5 ? 0x8a9450 : 0xa8a060)));
+  b.with({ group: G.land, label: lab('thistle') }, () => place(200, (x, z, gy, i) => tuft(b, x, gy, z, 0.3 + r() * 0.4, 500 + i, r() < 0.5 ? 0xb0a064 : 0x9a8a58)));
   // a few tufts along the wall feet and in the courtyard corners
   b.with({ group: G.terrain, label: lab('thistle') }, () => {
     for (let i = 0; i < 40; i++) {
@@ -625,7 +627,7 @@ function landscape(b) {
       const x = side < 2 ? OUT.x0 - 0.5 - r() * 1.5 : OUT.x1 + 0.5 + r() * 1.5;
       const z = OUT.z0 + 2 + t * (Math.abs(OUT.z0) - 4);
       if (side % 2 && Math.abs(z - trackZ(x)) < 3) continue;
-      tuft(b, x, groundY(x, z), z, 0.3 + r() * 0.3, 700 + i, 0x8a9450);
+      tuft(b, x, groundY(x, z), z, 0.3 + r() * 0.3, 700 + i, 0xa89a5c);
     }
   });
 }

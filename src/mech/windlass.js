@@ -81,6 +81,7 @@ export class Windlass extends Mechanism {
     if (before < this.maxOut - 0.01 && this.out >= this.maxOut - 0.01 && !this.full) {
       this.full = true;
       this.splashT = this.app.time;
+      this.app.audio.play('splash', { gain: 0.5 }); // far down the shaft
       this.toast('Splash: the bucket tips on the water and fills. A full bucket of perhaps 20 litres weighs about 20 kg, so winding it up 25 metres takes dozens of turns.');
       this.bump();
     }

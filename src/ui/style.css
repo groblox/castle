@@ -33,6 +33,17 @@ body {
   display: block;
   outline: none;
   cursor: grab;
+  touch-action: none; /* the page handles drags and pinches itself */
+  -webkit-tap-highlight-color: transparent;
+}
+@supports (height: 100dvh) {
+  #view {
+    height: 100dvh;
+  }
+}
+#menu,
+.hint.touch {
+  display: none;
 }
 #view.dragging {
   cursor: grabbing;
@@ -78,6 +89,17 @@ body {
   font-style: italic;
   color: var(--ink-soft);
   text-shadow: 0 0 6px var(--paper), 0 0 10px var(--paper);
+  transition: opacity 0.5s;
+}
+/* with a room in view the drawing runs up under the title: the subtitle steps aside and the name stands back */
+#titlebar h1 {
+  transition: opacity 0.5s;
+}
+body.focused #titlebar p {
+  opacity: 0;
+}
+body.focused #titlebar h1 {
+  opacity: 0.55;
 }
 
 #rooms {
@@ -87,7 +109,10 @@ body {
   width: 236px;
   padding: 10px 8px 8px;
   max-height: calc(100vh - 28px);
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
   border-radius: 3px;
 }
 /* which castle: two buttons side by side */
@@ -182,11 +207,14 @@ body {
 #minimap {
   display: block;
   margin: 10px auto 4px;
-  width: 220px;
-  height: 165px;
+  width: 100%;
+  max-width: 220px;
+  height: auto;
+  aspect-ratio: 4 / 3;
   cursor: pointer;
 }
-#about {
+#about,
+#tour {
   display: block;
   width: calc(100% - 12px);
   margin: 6px auto 0;
@@ -199,8 +227,56 @@ body {
   color: var(--ink);
   cursor: pointer;
 }
-#about:hover {
+#about:hover,
+#tour:hover,
+#soundbar button:hover:not(:disabled) {
   background: rgba(185, 139, 62, 0.18);
+}
+#tour.active {
+  background: rgba(162, 65, 47, 0.16);
+  border-color: rgba(162, 65, 47, 0.5);
+  color: var(--wash-red);
+}
+/* sound: all of it, the music, and how loud */
+#soundbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: calc(100% - 12px);
+  margin: 6px auto 0;
+}
+#soundbar button {
+  flex: none;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 4px 6px;
+  background: rgba(255, 252, 240, 0.6);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  color: var(--ink);
+  cursor: pointer;
+}
+#soundbar button[aria-pressed='false'] {
+  background: none;
+  color: var(--ink-soft);
+  font-style: italic;
+}
+#soundbar button:disabled,
+#soundbar input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#soundbar input {
+  flex: 1;
+  min-width: 0;
+  accent-color: #9a6a32;
+}
+/* a visible ring for anyone finding their way with the keyboard */
+button:focus-visible,
+input:focus-visible,
+#panel a:focus-visible {
+  outline: 2px solid var(--wash-blue);
+  outline-offset: 1px;
 }
 .daylight {
   display: flex;
@@ -249,6 +325,24 @@ body {
   border-radius: 3px;
   line-height: 1.5;
   font-size: 14.5px;
+}
+#panel:not([hidden]) {
+  animation: panel-in 0.28s ease-out;
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+#toast:not([hidden]),
+#back:not([hidden]) {
+  animation: rise-in 0.25s ease-out;
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+  }
 }
 #panel-close {
   position: absolute;
@@ -418,17 +512,74 @@ body {
   position: fixed;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   font-size: 22px;
   font-style: italic;
   color: var(--ink-soft);
-  background: var(--paper);
+  background-color: var(--paper);
+  background-image: var(--noise);
   transition: opacity 0.6s;
+}
+#loading p {
+  margin: 0;
+}
+/* the castle's outline, inked in while the real one is built */
+#loading svg path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ink-in 2.2s ease-in-out forwards;
+}
+@keyframes ink-in {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+#loading .note {
+  font-size: 14px;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+#loading.slow .note {
+  opacity: 1;
 }
 #loading.done {
   opacity: 0;
   pointer-events: none;
+}
+#fatal {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(460px, calc(100vw - 32px));
+  padding: 18px 22px;
+  border-radius: 3px;
+  line-height: 1.5;
+  z-index: 60;
+}
+#fatal h2 {
+  margin: 0 0 6px;
+  font-weight: normal;
+  font-variant: small-caps;
+  letter-spacing: 0.05em;
+  font-size: 22px;
+}
+#fatal p {
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  #panel:not([hidden]),
+  #toast:not([hidden]),
+  #back:not([hidden]),
+  #loading svg path {
+    animation: none;
+  }
+  #loading svg path {
+    stroke-dashoffset: 0;
+  }
 }
 
 [hidden] {
@@ -448,4 +599,122 @@ body {
   border-radius: 3px;
   pointer-events: none;
   z-index: 50;
+}
+
+/* ---- phones and small windows ---------------------------------------------
+   The rooms list becomes a drawer behind a button, the notes a sheet along the
+   bottom, and the return button moves up out of the sheet's way. */
+@media (max-width: 760px), (max-height: 520px) {
+  #titlebar {
+    top: 10px;
+    left: 112px;
+    right: 10px;
+    transform: none;
+    max-width: none;
+    text-align: left;
+  }
+  #titlebar h1 {
+    font-size: 17px;
+    line-height: 1.15;
+  }
+  #titlebar h1 span {
+    font-size: 13px;
+  }
+  #titlebar p {
+    display: none;
+  }
+  #menu {
+    display: block;
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 5;
+    font: inherit;
+    font-size: 15px;
+    padding: 8px 12px;
+    color: var(--ink);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  #rooms {
+    display: none;
+    top: 54px;
+    left: 8px;
+    width: min(320px, calc(100vw - 16px));
+    max-height: calc(100vh - 62px);
+    z-index: 4;
+  }
+  body.menu #rooms {
+    display: block;
+  }
+  .hint.mouse {
+    display: none;
+  }
+  .hint.touch {
+    display: block;
+  }
+  #roomlist button,
+  #siteswitch button,
+  #about,
+  #tour,
+  #soundbar button {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+  #panel:not([hidden]) {
+    animation-name: sheet-in;
+  }
+  #panel {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    max-height: 46vh;
+    padding: 14px 16px 16px;
+  }
+  #panel-close {
+    top: 2px;
+    right: 6px;
+    font-size: 30px;
+    padding: 4px 10px;
+  }
+  #panel .mech-controls button {
+    padding: 9px 14px;
+  }
+  #back {
+    left: auto;
+    right: 8px;
+    top: 8px;
+    bottom: auto;
+    transform: none;
+    font-size: 14px;
+    padding: 8px 12px;
+  }
+  #toast {
+    bottom: auto;
+    top: 58px;
+    max-width: calc(100vw - 24px);
+    font-size: 13px;
+  }
+  /* the back button takes the title's place while a room is in view */
+  body:has(#back:not([hidden])) #titlebar {
+    display: none;
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@supports (height: 100dvh) {
+  @media (max-width: 760px), (max-height: 520px) {
+    #rooms {
+      max-height: calc(100dvh - 62px);
+    }
+    #panel {
+      max-height: 46dvh;
+    }
+  }
 }

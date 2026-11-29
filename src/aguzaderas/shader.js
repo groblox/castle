@@ -31,7 +31,7 @@ bool sectionSide(vec3 p, vec3 N) {
 }
 
 // soil over rock is drawn as separate solids here: nothing to add
-void topsoil(vec3 p, vec3 N, inout vec3 base, inout float ink) {}
+void topsoil(vec3 p, vec3 N, float wob, inout vec3 base, inout float ink) {}
 
 // no open hearths indoors
 void soot(int k, vec3 p, vec3 N, inout vec3 base) {}

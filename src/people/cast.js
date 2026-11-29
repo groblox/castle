@@ -12,6 +12,7 @@ import { partGeo, figureMaterial, mesh, rig } from './parts.js';
 import { buildLife } from './life.js';
 import { crowd } from './crowd.js';
 import { buildHousehold } from './household.js';
+import { beginFrame, runActor, still } from './lod.js';
 
 // The household at work on a morning before dinner. Each servant loops
 // through a short routine drawn from the duties of their office.
@@ -25,6 +26,7 @@ export function buildCast(scene) {
   const actors = {};
   const add = (name, entity, steps, opts) => {
     rig(entity.root);
+    still(entity.root);
     scene.add(entity.root);
     const a = new Actor(entity, steps, opts);
     a.name = name;
@@ -193,7 +195,9 @@ export function buildCast(scene) {
 
   // ---- the cat --------------------------------------------------------------
   const cat = new Cat(labPerson('cat', 'kitchen'), G.people);
-  const fireToLarder = [[-3.4, -17.6], [-4.0, -13.6], [-4.9, -12.0], [-7.5, -11.0], [-9.8, -11.8], [-9.8, -13.8], [-10.3, -15.6]];
+  // out of the kitchen's west door (x -5.8 to -4.4), along the front of the range, in at the larder door (x -10.4 to -9.2)
+  // both squarely, as the wall there is a metre thick
+  const fireToLarder = [[-3.4, -17.6], [-4.0, -13.6], [-5.1, -12.9], [-5.1, -10.9], [-9.8, -10.9], [-9.8, -12.9], [-9.8, -13.8], [-10.3, -15.6]];
   add('cat', cat, [
     { go: [[-1.9, -18.9]], pose: 'walk' },
     { pose: 'lie', face: N, dur: 14 },
@@ -234,7 +238,9 @@ export function buildCast(scene) {
   alarm.push([actors.pedlar, [{ go: [[70.5, -1.2]], pose: 'shoulder', speed: 1.8 }, { pose: 'look', dur: 1e9, face: W }]]);
   alarm.push([actors.henwife, [{ go: [[-9.6, -8.6]], pose: 'scatter', speed: 1.4 }, { pose: 'idle', dur: 1e9, face: E }]]);
 
-  const solid = Object.values(actors).filter((a) => a.solid);
+  const all = Object.values(actors);
+  const solid = all.filter((a) => a.solid);
+  let frame = 0;
   return {
     actors,
     cart,
@@ -242,11 +248,14 @@ export function buildCast(scene) {
     archers: household.archers,
     update(t, dt) {
       household.update(t, dt);
-      crowd(solid, t, dt);
-      for (const a of Object.values(actors)) {
+      // giving way to one another is settled every other frame, which is as often as anyone can tell
+      if (frame++ & 1) crowd(solid, t, dt * 2);
+      beginFrame();
+      for (let i = 0; i < all.length; i++) {
+        const a = all[i];
         const st = a.steps[a.i];
         if (a === spitBoy && st.dynamic) st.params = { seat: 0.54, angle: spitBoy.crankAngle(t) };
-        a.update(t, dt);
+        runActor(a, t, dt, i); // as often as its size on screen deserves (lod.js)
       }
       life.update(t);
     },

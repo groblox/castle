@@ -8,7 +8,7 @@ import { partGeo, mesh } from './parts.js';
 // Banners on the towers, streaming in the same wind that carries the smoke
 // (towards east-north-east). The cloth is a grid of small flat cells whose
 // colours are sampled from a painted pattern; the vertex shader ripples it
-// (BANNER in material.js), so only the gusting is worked out here.
+// (uBanner in material.js), so only the gusting is worked out here.
 
 const WIND = new THREE.Vector3(2.6, 0, -0.8).normalize();
 
@@ -100,24 +100,29 @@ export class Banner {
     this.phase = opts.phase ?? 0;
     const sample = patternSampler(kind === 'royal' ? paintRoyal : paintStGeorge, 96, 64);
 
-    // non-indexed grid: two triangles per cell, each cell one flat colour.
-    // Positions hold (u, v) on the cloth; the vertex shader makes the ripple.
-    const cells = nu * nv;
+    // Non-indexed grid: two triangles per cell, each cell one flat colour, and every cell twice over, once for
+    // each face of the cloth (the second wound the other way), so the cloth needs no two-sided material of its own.
+    // Positions hold (u, v) on the cloth and which face (+1 or -1); the vertex shader makes the ripple.
+    const cells = nu * nv * 2;
     const pos = new Float32Array(cells * 6 * 3);
     const col = new Float32Array(cells * 6 * 3);
     const info = new Float32Array(cells * 6 * 3);
     let k = 0;
-    for (let j = 0; j < nv; j++) {
-      for (let i = 0; i < nu; i++) {
-        const c = sample((i + 0.5) / nu, (j + 0.5) / nv);
-        for (const [di, dj] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) {
-          pos[k * 3] = (i + di) / nu;
-          pos[k * 3 + 1] = (j + dj) / nv;
-          col[k * 3] = c.r;
-          col[k * 3 + 1] = c.g;
-          col[k * 3 + 2] = c.b;
-          info[k * 3] = K.CLOTH;
-          k++;
+    for (const face of [1, -1]) {
+      const order = face > 0 ? [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]] : [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]];
+      for (let j = 0; j < nv; j++) {
+        for (let i = 0; i < nu; i++) {
+          const c = sample((i + 0.5) / nu, (j + 0.5) / nv);
+          for (const [di, dj] of order) {
+            pos[k * 3] = (i + di) / nu;
+            pos[k * 3 + 1] = (j + dj) / nv;
+            pos[k * 3 + 2] = face;
+            col[k * 3] = c.r;
+            col[k * 3 + 1] = c.g;
+            col[k * 3 + 2] = c.b;
+            info[k * 3] = K.CLOTH;
+            k++;
+          }
         }
       }
     }
@@ -129,9 +134,9 @@ export class Banner {
     const top = this.top;
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(base[0] + (WIND.x * L) / 2, top - D / 2, base[2] + (WIND.z * L) / 2), L + D);
     this.geo = geo;
-    const clothMat = makeMaterial({ label, group, side: THREE.DoubleSide });
-    clothMat.defines = { BANNER: 1 };
+    const clothMat = makeMaterial({ label, group });
     Object.assign(clothMat.uniforms, {
+      uBanner: { value: 1 },
       uBannerTop: { value: new THREE.Vector3(base[0], top, base[2]) },
       uBannerSize: { value: new THREE.Vector4(L, D, this.phase, this.pennon ? 1 : 0) },
       uBannerWind: { value: new THREE.Vector2(WIND.x, WIND.z) },

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GeoBuilder } from '../geom/builder.js';
-import { makeMaterial } from '../render/material.js';
+import { makeMaterial, RIG_PARTS } from '../render/material.js';
 
 // Helpers for building small animated parts: each part is its own mesh,
 // built with the same GeoBuilder (no cutting) and drawn with a per-figure
@@ -21,7 +21,7 @@ export function figureMaterial(label, group) {
 
 export function mesh(geo, mat) {
   const m = new THREE.Mesh(geo, mat);
-  m.frustumCulled = false;
+  m.frustumCulled = !!geo.boundingSphere;
   return m;
 }
 
@@ -33,7 +33,7 @@ export function node(parent, x = 0, y = 0, z = 0) {
 }
 
 // Parts a rig can carry: the size of the uParts uniform array.
-export const MAX_PARTS = 16;
+export const MAX_PARTS = RIG_PARTS;
 const _inv = new THREE.Matrix4();
 const _v = new THREE.Vector3();
 
@@ -51,7 +51,7 @@ export function rig(root) {
   const byMat = new Map();
   root.traverse((o) => {
     // only surface-shader meshes with plain (non-indexed) builder geometry
-    if (!o.isMesh || !o.material.uniforms?.uLabelOverride || o.material.defines?.RIGID_PARTS) return;
+    if (!o.isMesh || !o.material.uniforms?.uLabelOverride || o.material.userData.rig) return;
     if (o.parent.userData.prop === o || !o.geometry.attributes.info || o.geometry.index) return;
     if (!byMat.has(o.material)) byMat.set(o.material, []);
     byMat.get(o.material).push(o);
@@ -96,12 +96,18 @@ function mergeParts(root, mat, parts) {
     vertexShader: mat.vertexShader,
     fragmentShader: mat.fragmentShader,
     // the same uniform objects, so label, tint and fade changes carry over
-    uniforms: { ...mat.uniforms, uParts: { value: mats } },
-    defines: { ...mat.defines, RIGID_PARTS: MAX_PARTS },
+    uniforms: { ...mat.uniforms, uParts: { value: mats }, uRig: { value: 1 } },
     side: mat.side,
   });
+  rm.userData.rig = true;
   const merged = new THREE.Mesh(geo, rm);
-  merged.onBeforeRender = () => {
+  let posed = false;
+  merged.onBeforeRender = (renderer) => {
+    // note the frame, so the figure knows it is in view (see lod.js)
+    root.userData.seen = renderer.info.render.frame;
+    // a figure sitting this frame out keeps the pose it was last drawn in
+    if (root.userData.still && posed) return;
+    posed = true;
     _inv.copy(root.matrixWorld).invert();
     parts.forEach((p, i) => {
       if (p.visible && p.parent) mats[i].multiplyMatrices(_inv, p.matrixWorld);

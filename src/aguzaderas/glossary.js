@@ -44,6 +44,7 @@ export const GLOSSARY = {
   wildOlive: { term: 'Wild olive (acebuche)', gloss: 'The wild olive, a grey-green tree of the Andalusian countryside.' },
   lentisk: { term: 'Lentisk (lentisco)', gloss: 'An evergreen Mediterranean shrub.' },
   palmetto: { term: 'Dwarf fan palm (palmito)', gloss: 'The low native palm of southern Spain.' },
+  stones: { term: 'Loose stones', gloss: 'Fragments of calcarenite strewn over the thin, dry soil.' },
   thistle: { term: 'Thistles and grass', gloss: 'Tall weeds in the pasture.' },
   tether: { term: 'Tethering ring', gloss: 'An iron ring in the wall for tying a horse.' },
 

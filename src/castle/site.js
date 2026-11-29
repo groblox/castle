@@ -16,6 +16,7 @@ import { createMechanisms } from '../mech/index.js';
 import { GLOSSARY } from '../data/glossary.js';
 import { ABOUT, ROOM_NOTES, MECH_NOTES, PERSON_NOTES } from '../data/notes.js';
 import { SOURCES, SOURCE_IDS } from '../data/sources.js';
+import { FARM_AT } from './farm.js';
 
 // Everything the app needs to show Aberwen. Castles are described by
 // objects of this shape; src/sites.js picks the one on show.
@@ -32,6 +33,8 @@ export const ABERWEN = {
     ['The rest of the castle', ROOMS.filter((r) => !r.service)],
   ],
   day: 0.25, // a grey late-autumn morning
+  // what is heard (see audio.js): jackdaws round the towers, doves at the cote, water at the goose pond
+  sounds: { water: [[FARM_AT.pond.x, -1.5, FARM_AT.pond.z]], birds: ['chack', 'chack', 'song', 'coo'] },
   overview: { target: new THREE.Vector3(4, 1, -9), dist: 128, az: -10 * DEG, el: 21 * DEG },
   /** All static geometry, into one GeoBuilder. */
   buildStatic(b) {

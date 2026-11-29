@@ -14,7 +14,7 @@ float roofed(vec3 p) {
   // north range of service rooms
   if (p.x > -11.85 && p.x < 25.05 && p.z > -21.05 && p.z < -12.45 && p.y < 7.5) m = 1.0;
   // services, chamber, hall and undercroft
-  if (p.x > -25.05 && p.x < -12.95 && p.z > -21.05 && p.y < 8.6 && p.y > -4.1) m = 1.0;
+  if (p.x > -25.05 && p.x < -12.95 && p.z > -18.0 && p.y < 8.6 && p.y > -4.1) m = 1.0; // from the end wall (SERV)
   // gatehouse chambers and gate passage
   if (p.x > 20.15 && p.x < 29.85 && p.z > -7.85 && p.y > 5.5 && p.y < 16.6) m = 1.0;
   if (p.x > 19.5 && p.x < 35.0 && p.z > -1.65 && p.y < 4.3) m = 0.8;
@@ -40,16 +40,20 @@ bool sectionSide(vec3 p, vec3 N) {
 }
 
 // a ragged band of stony topsoil under the turf, where the cut crosses open ground
-void topsoil(vec3 p, vec3 N, inout vec3 base, inout float ink) {
+// (wob is the fine wash noise, blot2, which makes the band ragged; the footprint of its lower edge is worked out
+// from the footprints in material.js, as no derivative may be taken in here)
+void topsoil(vec3 p, vec3 N, float wob, inout vec3 base, inout float ink) {
   if (abs(N.z) > 0.9 && abs(p.x) > 28.6) {
     float x = p.x;
     float top = x < -40.0 ? -14.0 + (x + 62.0) / 22.0 * 12.5 : (x > 44.0 && x < 52.0) ? -7.0 : x > 52.0 ? -2.2 - (x - 52.0) / 20.0 * 1.8 : -1.5;
-    float depth = top - p.y + (fbm(p * 1.5) - 0.5) * 0.35;
+    float slope = x < -40.0 ? 12.5 / 22.0 : x > 52.0 ? -1.8 / 20.0 : 0.0;
+    float depth = top - p.y + (wob - 0.5) * 0.35;
     float soil = 1.0 - smoothstep(0.45, 0.6, depth);
     vec2 sc = floor(p.xy * 7.0);
     float stone = step(0.88, hash12(sc)) * (1.0 - smoothstep(0.2, 0.4, length(fract(p.xy * 7.0) - 0.5)));
     base = mix(base, mix(vec3(0.55, 0.45, 0.34), vec3(0.72, 0.68, 0.6), stone), soil * step(-0.05, depth));
-    ink = mix(ink, max(stone * 0.3, gridLine(depth * 2.0 - 1.0, 0.4) * 0.15), soil);
+    float df = abs(2.0 * (slope * gWx.x - gWx.y) + 0.7 * gB2.x) + abs(2.0 * (slope * gWy.x - gWy.y) + 0.7 * gB2.y);
+    ink = mix(ink, max(stone * 0.3, line(depth * 2.0 - 1.0, df, 0.4) * 0.15), soil);
   }
 }
 

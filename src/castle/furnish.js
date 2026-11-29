@@ -565,13 +565,13 @@ function buttery(b) {
   const f = S.buttery.floor;
   b.with(IN(g, 'buttery', 'stillage'), () => {
     b.with({ kind: K.TIMBER, color: P.timberDark }, () => {
-      for (const x of [-24.75, -23.95]) b.box(x - 0.08, f, -20.8, x + 0.08, f + 0.42, -13.4);
-      for (let z = -20.6; z < -13.4; z += 1.4) b.box(-24.9, f, z, -23.8, f + 0.3, z + 0.12);
+      for (const x of [-24.75, -23.95]) b.box(x - 0.08, f, -17.4, x + 0.08, f + 0.42, -13.4);
+      for (let z = -17.2; z < -13.4; z += 1.4) b.box(-24.9, f, z, -23.8, f + 0.3, z + 0.12);
     });
   });
   b.with(IN(g, 'buttery', 'cask'), () => {
-    for (let i = 0; i < 6; i++) cask(b, v3(-24.35, f + 0.75, -20.2 + i * 0.95), 'x', 0.36, 0.82, { color: i % 2 ? 0x9b7b52 : 0xa3825a });
-    for (let i = 0; i < 4; i++) cask(b, v3(-24.35, f + 1.42, -19.75 + i * 0.95), 'x', 0.3, 0.7, { color: 0x9a7a50 });
+    for (let i = 0; i < 3; i++) cask(b, v3(-24.35, f + 0.75, -17.0 + i * 0.95), 'x', 0.36, 0.82, { color: i % 2 ? 0x9b7b52 : 0xa3825a });
+    for (let i = 0; i < 2; i++) cask(b, v3(-24.35, f + 1.42, -16.55 + i * 0.95), 'x', 0.3, 0.7, { color: 0x9a7a50 });
   });
   // front stillage for the cask in use (the tap is a mechanism)
   b.with({ ...IN(g, 'buttery', 'stillage'), kind: K.TIMBER, color: P.timberDark }, () => {
@@ -581,10 +581,10 @@ function buttery(b) {
   // wine pipe at the back
   b.with({ ...IN(g, 'buttery', 'tun') }, () => {
     b.with({ kind: K.TIMBER, color: P.timberDark }, () => {
-      b.box(-22.6, f, -20.9, -22.45, f + 0.35, -19.4);
-      b.box(-20.95, f, -20.9, -20.8, f + 0.35, -19.4);
+      b.box(-22.6, f, -17.5, -22.45, f + 0.35, -16.0);
+      b.box(-20.95, f, -17.5, -20.8, f + 0.35, -16.0);
     });
-    cask(b, v3(-21.7, f + 0.82, -20.15), 'x', 0.5, 1.2, { color: 0x8f6e48 });
+    cask(b, v3(-21.7, f + 0.82, -16.75), 'x', 0.5, 1.2, { color: 0x8f6e48 });
   });
   shelvesZ(b, -17.6, -13.0, -19.6, 1.0, 3, 0.5, 0.38, -1);
   b.with(IN(g, 'buttery', 'jug'), () => {
@@ -604,12 +604,12 @@ function buttery(b) {
 function pantry(b) {
   const g = G.pantry;
   const f = S.pantry.floor;
-  shelves(b, -18.5, -14.0, -21, f + 0.5, 4, 0.45, 0.42, 1);
+  shelves(b, -18.5, -14.0, SERV.z0, f + 0.5, 4, 0.45, 0.42, 1); // on the end wall
   b.with(IN(g, 'pantry', 'breadShelf'), () => {
     for (let s = 0; s < 4; s++) {
       for (let i = 0; i < 7; i++) {
         const big = s < 2;
-        loaf(b, -18.2 + i * 0.6, f + 0.54 + s * 0.45, -20.75, big ? 0.15 : 0.11, s === 0 ? 0xa06a3a : s === 1 ? 0xb88048 : 0xd4a868);
+        loaf(b, -18.2 + i * 0.6, f + 0.54 + s * 0.45, SERV.z0 + 0.25, big ? 0.15 : 0.11, s === 0 ? 0xa06a3a : s === 1 ? 0xb88048 : 0xd4a868);
       }
     }
   });
@@ -631,9 +631,9 @@ function pantry(b) {
     b.with({ kind: K.METAL, color: 0xbab6a8 }, () => lathe(b, v3(-14.5, f + 0.82, -13.8), 'y', [[0.05, 0], [0.04, 0.08], [0.08, 0.14]], 10)); // salt cellar
   });
   b.with(IN(g, 'pantry', 'napery'), () => {
-    chest(b, -14.2, -13.15, -19.6, -17.6, f, 0.85, P.timberDark);
+    chest(b, -13.95, -13.15, -17.55, -15.95, f, 0.85, P.timberDark);
     b.with({ kind: K.CLOTH, color: 0xf2ece0 }, () => {
-      for (let i = 0; i < 3; i++) b.box(-14.05, f + 0.9 + i * 0.07, -19.4, -13.3, f + 0.96 + i * 0.07, -18.6);
+      for (let i = 0; i < 3; i++) b.box(-13.85, f + 0.9 + i * 0.07, -17.35, -13.25, f + 0.96 + i * 0.07, -16.55);
     });
   });
   // cheeses on a shelf (where cheese was kept varied: conjecture)
@@ -704,19 +704,21 @@ function hall(b) {
 function chamber(b) {
   const g = G.chamber;
   const f = SERV.floor2 + 0.3;
+  // against the end wall (SERV.z0): bed, chest, bench and a hanging
+  const w = SERV.z0;
   b.with(IN(g, 'chamber', 'chamber'), () => {
     b.with({ kind: K.TIMBER, color: P.oak }, () => {
-      b.box(-24.8, f, -20.8, -22.6, f + 0.5, -18.6);
-      b.box(-24.8, f + 0.5, -20.8, -24.6, f + 1.6, -18.6);
+      b.box(-24.8, f, w + 0.2, -22.6, f + 0.5, w + 2.4);
+      b.box(-24.8, f + 0.5, w + 0.2, -24.6, f + 1.6, w + 2.4);
     });
-    b.with({ kind: K.CLOTH, color: 0x8e3b2e }, () => b.box(-24.6, f + 0.5, -20.7, -22.65, f + 0.68, -18.7));
-    b.with({ kind: K.CLOTH, color: 0xeee6d2 }, () => lump(b, -24.2, f + 0.75, -19.7, 0.3, 0.1, 0.6, 0xeee6d2));
-    chest(b, -21.6, -20.2, -20.9, -20.2, f, 0.6, P.timberDark);
-    bench(b, -17.0, -14.4, -20.9, -20.5, 0.45, f);
-    b.with({ kind: K.CLOTH, color: 0x5d7a8c }, () => b.box(-19.5, f + 1.0, -20.98, -16.5, f + 3.0, -20.95)); // hanging
+    b.with({ kind: K.CLOTH, color: 0x8e3b2e }, () => b.box(-24.6, f + 0.5, w + 0.3, -22.65, f + 0.68, w + 2.3));
+    b.with({ kind: K.CLOTH, color: 0xeee6d2 }, () => lump(b, -24.2, f + 0.75, w + 1.3, 0.3, 0.1, 0.6, 0xeee6d2));
+    chest(b, -21.6, -20.2, w + 0.1, w + 0.8, f, 0.6, P.timberDark);
+    bench(b, -17.0, -14.9, w + 0.1, w + 0.5, 0.45, f);
+    b.with({ kind: K.CLOTH, color: 0x5d7a8c }, () => b.box(-19.5, f + 1.0, w + 0.02, -16.5, f + 3.0, w + 0.05)); // hanging
     b.with({ kind: K.CLOTH, color: 0xd8c48a }, () => {
-      b.box(-19.5, f + 2.85, -20.95, -16.5, f + 3.0, -20.94);
-      b.box(-19.5, f + 1.0, -20.95, -16.5, f + 1.15, -20.94);
+      b.box(-19.5, f + 2.85, w + 0.05, -16.5, f + 3.0, w + 0.06);
+      b.box(-19.5, f + 1.0, w + 0.05, -16.5, f + 1.15, w + 0.06);
     });
   });
 }

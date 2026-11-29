@@ -76,6 +76,6 @@ export const WELL = { x: ALB_CX - 0.4, z: (ALB.z0 + ALB.z1) / 2, r: 0.55, depth:
 // herds were watered (position: conjecture)
 export const SPRING = { x: -31, z: -21 };
 
-// the ground: a shallow valley draining west; higher to the north, east and
-// south-east (from a terrain model, see the research notes)
-export const TERRAIN = { x0: -96, x1: 96, z0: -118, z1: 6, base: -9, rockTop: -2.6 };
+// the ground: the castle on a rounded hill (see terrain.js); the block under
+// it is deep enough to show the slopes in section along the cut
+export const TERRAIN = { x0: -96, x1: 96, z0: -118, z1: 6, base: -27, rockTop: -18 };

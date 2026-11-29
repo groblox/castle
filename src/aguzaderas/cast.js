@@ -4,6 +4,7 @@ import { Horse } from '../people/animals.js';
 import { Hound, Beast } from '../people/creatures.js';
 import { crowd } from '../people/crowd.js';
 import { rig } from '../people/parts.js';
+import { beginFrame, runActor, still } from '../people/lod.js';
 import { carried } from '../people/propsCarried.js';
 import { labPerson } from '../data/labels.js';
 import { G } from './rooms.js';
@@ -39,6 +40,7 @@ export function buildCast(scene) {
   const actors = {};
   const add = (name, entity, steps, opts = {}) => {
     rig(entity.root);
+    still(entity.root);
     scene.add(entity.root);
     const a = new Actor(entity, steps, { floorFn: groundY, ...opts });
     a.name = name;
@@ -126,20 +128,31 @@ export function buildCast(scene) {
     { pose: 'sit', dur: 14 }, { go: [[sp.x + 3.0, sp.z + 4.4]] }, { pose: 'sniff', dur: 5 }, { go: [[sp.x + 2.4, sp.z + 3.6]] }, { pose: 'lie', dur: 18 },
   ], { start: [sp.x + 2.4, sp.z + 3.6], speed: 0.9, radius: 0.3 });
   const coats = [[0x5a3a26, null], [0x8a5a34, null], [0x3a302a, null], [0x9a7048, 0x4a3424], [0x6a4a30, null]];
+  // The stone trough lies east of the pool (x sp.x+2.6 to +3.4, z sp.z-1.6 to +2.0). The herd grazes
+  // south of the pool and its ring of stones (z sp.z-1.2 to +1.3), west of the trough; two cows drink from its east side and go round its south end to get there and back.
+  const drinkX = sp.x + 4.9; // far enough from the trough for the body to stand clear, the head over it
+  const roundS = (x) => [x, sp.z + 3.9];
   coats.forEach(([c, d], i) => {
-    add(`cow${i}`, new Beast(labPerson('cow', 'spring'), G.people, 'cow', { color: c, dark: d ?? undefined, patches: !!d, scale: i === 4 ? 0.65 : 0.9 }), [
-      ...(i < 2 ? [{ go: [[sp.x + 3.9, sp.z - 0.8 + i * 1.5]] }, { pose: 'eat', dur: 10, face: W }] : []),
-      ...wander(40 + i * 7, [sp.x - 9, sp.x + 4, sp.z - 9, sp.z + 6], 4, [['graze', 8, 16], ['stand', 3, 6], ['graze', 6, 12], ['lie', 12, 20]]),
-    ], { speed: 0.35, stride: 1.4, turnRate: 1.5, radius: i === 4 ? 0.4 : 0.55, start: [sp.x - 4 + i * 2.2, sp.z + 4 - i] });
+    const drinks = i < 2;
+    const drinkAt = [drinkX, sp.z - 0.8 + i * 1.5];
+    const graze = wander(40 + i * 7, [sp.x - 9, sp.x + 1.2, sp.z + 2.6, sp.z + 7], 4, [['graze', 8, 16], ['stand', 3, 6], ['graze', 6, 12], ['lie', 12, 20]]);
+    add(`cow${i}`, new Beast(labPerson('cow', 'spring'), G.people, 'cow', { color: c, dark: d ?? undefined, patches: !!d, scale: i === 4 ? 0.65 : 0.9 }),
+      drinks
+        ? [{ pose: 'eat', dur: 10, face: W }, { go: [roundS(drinkX), roundS(sp.x + 1.2)] }, ...graze, { go: [roundS(sp.x + 1.2), roundS(drinkX), drinkAt] }]
+        : graze,
+      { speed: 0.35, stride: 1.4, turnRate: 1.5, radius: i === 4 ? 0.4 : 0.55, start: drinks ? drinkAt : [sp.x - 8.5 + i * 2.2, sp.z + 5.5 - i * 0.4] });
   });
 
-  const solid = Object.values(actors).filter((a) => a.solid);
+  const all = Object.values(actors);
+  const solid = all.filter((a) => a.solid);
+  let frame = 0;
   return {
     actors,
     alarm: [],
     update(t, dt) {
-      crowd(solid, t, dt);
-      for (const a of Object.values(actors)) a.update(t, dt);
+      if (frame++ & 1) crowd(solid, t, dt * 2);
+      beginFrame();
+      for (let i = 0; i < all.length; i++) runActor(all[i], t, dt, i);
     },
   };
 }

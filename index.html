@@ -2,7 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f3ead6" />
     <title>Castillo de las Aguzaderas, c. 1410: a cutaway</title>
     <meta name="description" content="Interactive ink-and-watercolour cutaways of two castles: the Castillo de las Aguzaderas, a frontier castle at El Coronil (Seville), c. 1410, and Aberwen, a fictional Edwardian castle in North Wales, c. 1290." />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Cpath d=%27M1 15V5h2v2h2V5h2v2h2V5h2v2h2V5h2v10z%27 fill=%27%235a4a3a%27/%3E%3C/svg%3E" />
@@ -16,14 +17,23 @@
       <p id="site-subtitle">A cutaway of the frontier castle that guarded the spring of Las Aguzaderas, El Coronil (Seville), as it may have stood in the early fifteenth century</p>
     </header>
 
+    <button id="menu" class="paper" type="button" aria-label="Rooms and settings" aria-expanded="false">&#9776; Rooms</button>
+
     <nav id="rooms" class="paper" aria-label="Rooms">
       <div id="siteswitch" role="group" aria-label="Choose the castle"></div>
       <h2>Rooms</h2>
       <div id="roomlist"></div>
       <canvas id="minimap" width="440" height="330" aria-label="Plan of the castle: click a room to fly there"></canvas>
       <label class="daylight" for="daylight"><span>Dusk</span><input id="daylight" type="range" min="0" max="1" step="0.01" value="0.25" aria-label="Daylight, from dusk to bright day" /><span>Day</span></label>
+      <div id="soundbar" role="group" aria-label="Sound">
+        <button id="sound" type="button" aria-pressed="true" title="All sound on or off (M)">Sound on</button>
+        <button id="music" type="button" aria-pressed="true" title="Music on or off (N)">Music on</button>
+        <input id="volume" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="Volume" title="Volume" />
+      </div>
+      <button id="tour" type="button" title="Fly from room to room with the notes (T)">Take the tour</button>
       <button id="about" type="button">About this castle &amp; sources</button>
-      <p class="hint">Drag to orbit &middot; right-drag or WASD to pan &middot; scroll to zoom &middot; click a room to fly in &middot; Esc to return</p>
+      <p class="hint mouse">Drag to orbit &middot; right-drag or WASD to pan &middot; scroll to zoom &middot; click a room, a person or a machine &middot; [ and ] step through the rooms &middot; Esc to return</p>
+      <p class="hint touch">Drag to orbit &middot; pinch to zoom &middot; two fingers to pan &middot; tap a room, a person or a machine</p>
     </nav>
 
     <button id="back" class="paper" hidden>&larr; Back to the whole castle</button>
@@ -36,7 +46,12 @@
     <div id="tooltip" class="paper" hidden></div>
     <div id="toast" class="paper" hidden></div>
     <pre id="stats" hidden></pre>
-    <div id="loading">Drawing the castle&hellip;</div>
+    <div id="loading" role="status">
+      <svg viewBox="0 0 64 40" width="96" height="60" aria-hidden="true"><path d="M4 38V14h6v5h6v-5h6v5h6V6h4V2h4v4h4v13h6v-5h6v5h6v-5h6v24z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" pathLength="1" /></svg>
+      <p>Drawing the castle&hellip;</p>
+      <p class="note">Mixing the washes: the first visit takes a few seconds longer.</p>
+    </div>
+    <div id="fatal" class="paper" hidden></div>
 
     <script type="module" src="./src/main.js"></script>
   </body>

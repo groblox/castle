@@ -19,6 +19,11 @@ export class Minimap {
     this.oy = (this.H - (z1 - z0) * this.s) / 2;
     this.rooms = this.plan.rooms;
     this.hover = null;
+    this._bg = document.createElement('canvas');
+    this._bg.width = this.W;
+    this._bg.height = this.H;
+    this._bgCtx = this._bg.getContext('2d');
+    this._bgKey = '';
     canvas.addEventListener('click', (e) => {
       const id = this.hit(e) ?? this.plan.areaAt(...this.world(e));
       if (id) app.focusRoom(id);
@@ -54,10 +59,10 @@ export class Minimap {
     return null;
   }
 
-  draw() {
-    // a few times a second is plenty
-    if (this.frame++ % 6) return;
-    const g = this.g;
+  _drawStatic() {
+    const prev = this.g;
+    const g = this._bgCtx;
+    this.g = g;
     const { X0, X1, Z0, Z1 } = this;
     const cutZ = this.plan.cutZ;
     const ink = '#3a2c20';
@@ -117,6 +122,21 @@ export class Minimap {
     g.strokeStyle = ink;
     g.stroke();
     g.restore();
+    this.g = prev;
+  }
+
+  draw() {
+    // a few times a second is plenty
+    if (this.frame++ % 6) return;
+    const key = `${this.app.focus?.id ?? ''}|${this.hover ?? ''}`;
+    if (key !== this._bgKey) {
+      this._bgKey = key;
+      this._drawStatic();
+    }
+    const g = this.g;
+    const { X0, X1, Z0, Z1 } = this;
+    g.clearRect(0, 0, this.W, this.H);
+    g.drawImage(this._bg, 0, 0);
     // the camera
     const cam = this.app.camera.position;
     const tgt = this.app.controls.state.target;

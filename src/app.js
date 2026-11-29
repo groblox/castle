@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Pipeline } from './render/pipeline.js';
-import { shared, setFades } from './render/material.js';
+import { shared, setFades, resetTables } from './render/material.js';
 import { CutawayControls, DEG } from './ui/controls.js';
 import { GROUP_COUNT } from './castle/rooms.js';
 import { LABELS } from './data/labels.js';
@@ -10,6 +10,8 @@ import { RoomList } from './ui/roomlist.js';
 import { Minimap } from './ui/minimap.js';
 import { SiteSwitch } from './ui/siteswitch.js';
 import { site } from './sites.js';
+import { Audio } from './audio.js';
+import { view as lodView } from './people/lod.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -17,6 +19,9 @@ const { ROOMS, ROOM_BY_ID } = site;
 const SEATED = new Set(['sit', 'sitWork', 'sitCrank', 'polish', 'dice', 'milk', 'saw', 'kneel', 'shoot', 'drill', 'crank']);
 
 const OVERVIEW = site.overview;
+const NARROW = window.matchMedia('(max-width: 760px), (max-height: 520px)'); // as in style.css
+const LIST_W = 264; // the room list and its margins, down the left of a wide window
+const TOUR_STOP = 16; // seconds at each room on the tour
 
 export class App {
   constructor(canvas) {
@@ -28,7 +33,8 @@ export class App {
     this.camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.25, 900);
     this.pipeline = new Pipeline(this.renderer, this.scene, this.camera);
     this.controls = new CutawayControls(this.camera, canvas);
-    this.controls.jumpTo(OVERVIEW);
+    this._lens();
+    this.controls.jumpTo(this._overviewView());
     this.clock = new THREE.Clock();
     this.time = 0;
     this.focus = null;
@@ -40,8 +46,14 @@ export class App {
     this.frameTimes = [];
 
     this.site = site;
-    this.world = buildWorld(this.scene, site);
+    performance.mark('castle-start');
+    this.world = buildWorld(this.scene, site, { shadowSize: this.pipeline.touch ? 2048 : 4096 });
+    performance.mark('castle-built');
+    this.pipeline.shadow = this.world.shadow;
     this.mechs = site.createMechanisms(this);
+    this.mechList = Object.values(this.mechs);
+    this._followTmp = new THREE.Vector3();
+    this.audio = new Audio(this);
     this.panel = new Panel(this);
     this.roomList = new RoomList(this, document.getElementById('roomlist'));
     this.minimap = new Minimap(this, document.getElementById('minimap'));
@@ -58,20 +70,107 @@ export class App {
     this._bindUI();
     if (new URLSearchParams(location.search).has('stats')) this._toggleStats();
 
-    window.addEventListener('resize', () => this.pipeline.resize());
+    window.addEventListener('resize', () => {
+      this.pipeline.resize();
+      this._lens();
+    });
+    // If the graphics driver resets, the browser takes the drawing away and (usually) gives it back.
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.lost = true;
+      this.toast('The drawing was lost (the graphics driver reset). Waiting to get it back…', 60000);
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.lost = false;
+      resetTables();
+      this.world.shadow.invalidate();
+      this.pipeline.resize();
+      this.toast('Drawn again.', 2000);
+    });
+    // a word of explanation if the first visit is slow: the shaders are compiled once, then kept by the browser
+    this._slow = setTimeout(() => document.getElementById('loading').classList.add('slow'), 900);
     this.ready = false;
     this._loop = this._loop.bind(this);
-    requestAnimationFrame(this._loop);
+    // compile the shaders off the main thread while the loading screen is up, rather than freezing on the first frame
+    this.pipeline
+      .compile()
+      .catch(() => {})
+      .then(() => {
+        performance.mark('castle-compiled');
+        requestAnimationFrame(this._loop);
+      });
+  }
+
+  /**
+   * The room list covers the left of a wide window, so the picture is drawn
+   * off-centre by half its width: the castle sits in the middle of what is
+   * left, and still turns about its own middle. (A shifted lens, not a moved
+   * target, which would make the castle swing as the view went round.)
+   */
+  _lens() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.listW = NARROW.matches ? 0 : LIST_W;
+    if (this.listW) this.camera.setViewOffset(w, h, -this.listW / 2, 0, w, h);
+    else this.camera.clearViewOffset();
+    this.controls.shiftX = this.listW / w; // where the middle of the picture now is, for zooming to the cursor
+  }
+
+  /** The whole-castle view, drawn back far enough to fit a tall, narrow screen. */
+  _overviewView() {
+    const d = OVERVIEW.dist * Math.max(1, 1.05 / (this.camera.aspect * (1 - this.listW / window.innerWidth)));
+    this.controls.overviewLimits.dist[1] = Math.max(240, d * 1.15);
+    return { ...OVERVIEW, target: OVERVIEW.target.clone(), dist: d };
   }
 
   _bindUI() {
     const c = this.canvas;
     this.tooltip = document.getElementById('tooltip');
     this.backBtn = document.getElementById('back');
-    this.backBtn.addEventListener('click', () => this.overview());
+    this.backBtn.addEventListener('click', () => {
+      this.tour(false);
+      this.overview();
+    });
+    // small screens: the rooms list is a drawer, closed again by choosing a room or touching the view
+    const menu = document.getElementById('menu');
+    const setMenu = (open) => {
+      document.body.classList.toggle('menu', open);
+      menu.setAttribute('aria-expanded', String(open));
+    };
+    menu.addEventListener('click', () => setMenu(!document.body.classList.contains('menu')));
+    // choosing a room is the visitor taking over from the tour (which calls focusRoom itself, not these)
+    for (const id of ['roomlist', 'minimap']) {
+      document.getElementById(id).addEventListener(
+        'click',
+        () => {
+          setMenu(false);
+          this.tour(false);
+        },
+        true,
+      );
+    }
+    c.addEventListener('pointerdown', () => {
+      setMenu(false);
+      this.tour(false);
+    });
+    c.addEventListener('wheel', () => this.tour(false), { passive: true });
+    this.tourBtn = document.getElementById('tour');
+    this.tourBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.tour(!this.touring);
+    });
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) this._toggleStats();
+      if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName ?? '')) return;
+      if (e.key === 'f') this._toggleStats();
+      if (e.key === 't') this.tour(!this.touring);
+      // step through the rooms in the order of the list
+      if (e.key === ']' || e.key === '[') {
+        this.tour(false);
+        const i = this.focus ? ROOMS.indexOf(this.focus) : e.key === ']' ? -1 : 0;
+        this.focusRoom(ROOMS[(i + (e.key === ']' ? 1 : -1) + ROOMS.length) % ROOMS.length].id);
+      }
       if (e.key === 'Escape') {
+        this.tour(false);
         if (this.focus || this.following) this.overview();
         else this.panel.hide();
       }
@@ -207,6 +306,7 @@ export class App {
     this.focusAmtGoal = 0;
     this.fadeGoal.fill(0);
     this.backBtn.hidden = false;
+    document.body.classList.add('focused');
     this.roomList.setActive(null);
     this.controls.setLimits(null);
     const p = a.e.root.position;
@@ -220,9 +320,11 @@ export class App {
     const c = min.clone().add(max).multiplyScalar(0.5);
     if (room.view.targetY !== undefined) c.y = room.view.targetY;
     const size = max.clone().sub(min);
-    const panelFrac = Math.min(0.4, 420 / window.innerWidth);
+    const narrow = NARROW.matches; // the notes are a sheet along the bottom, not a column on the right
+    const panelFrac = narrow ? 0 : Math.min(0.4, 420 / window.innerWidth);
     const vfov = this.camera.fov * DEG;
-    const aspect = this.camera.aspect * (1 - panelFrac);
+    // what is left between the room list and the notes (the lens is already shifted for the list: see _lens)
+    const aspect = this.camera.aspect * Math.max(0.3, 1 - panelFrac - this.listW / window.innerWidth);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
     const fit = room.view.fit ?? 1;
     const az = room.view.az * DEG;
@@ -233,6 +335,7 @@ export class App {
     const halfW = Math.tan(vfov / 2) * this.camera.aspect * d;
     const right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az));
     c.addScaledVector(right, halfW * panelFrac);
+    if (narrow) c.y -= Math.tan(vfov / 2) * d * 0.4; // lift the room into the half above the sheet
     return { target: c, dist: d, az, el, min, max };
   }
 
@@ -270,7 +373,10 @@ export class App {
       }
     }
     if (opts.instant) this.controls.jumpTo(v);
-    else this.controls.flyTo(v, 1.5);
+    else {
+      this.controls.flyTo(v, 1.5);
+      this.audio.play('whoosh', { dur: 1.5 });
+    }
     const m = room.view.margin ?? 1.6;
     shared.uFocusMin.value.copy(v.min).addScalar(-m);
     shared.uFocusMax.value.copy(v.max).addScalar(m);
@@ -278,6 +384,7 @@ export class App {
     this.fadeGoal.fill(0);
     for (const g of room.hide || []) this.fadeGoal[g] = 1;
     this.backBtn.hidden = false;
+    document.body.classList.add('focused');
     this.roomList.setActive(id);
     if (!opts.keepPanel) this.panel.showRoom(room);
   }
@@ -286,17 +393,37 @@ export class App {
     this.focus = null;
     this.following = null;
     this.controls.setLimits(null);
-    if (opts.instant) this.controls.jumpTo({ ...OVERVIEW, target: OVERVIEW.target.clone() });
-    else this.controls.flyTo({ ...OVERVIEW, target: OVERVIEW.target.clone() }, 1.5);
+    if (opts.instant) this.controls.jumpTo(this._overviewView());
+    else {
+      this.controls.flyTo(this._overviewView(), 1.5);
+      this.audio.play('whoosh', { dur: 1.5 });
+    }
     this.focusAmtGoal = 0;
     this.fadeGoal.fill(0);
     this.backBtn.hidden = true;
+    document.body.classList.remove('focused');
     this.roomList.setActive(null);
     this.panel.hide();
   }
 
   roomName(id) {
     return ROOM_BY_ID[id]?.name ?? id;
+  }
+
+  /**
+   * The tour: every room in turn, with its notes, a quarter of a minute at
+   * each. Touching the view, choosing a room or pressing Esc ends it.
+   */
+  tour(on) {
+    if (!!this.touring === on) return;
+    this.touring = on;
+    this.tourBtn.textContent = on ? 'Stop the tour' : 'Take the tour';
+    this.tourBtn.classList.toggle('active', on);
+    if (on) {
+      this._tourAt = this.focus ? ROOMS.indexOf(this.focus) : -1;
+      this._tourNext = 0;
+      this.toast('A tour of the castle, room by room. Touch the view to stop.', 4500);
+    }
   }
 
   toast(msg, ms = 5000) {
@@ -375,15 +502,35 @@ export class App {
   _loop() {
     requestAnimationFrame(this._loop);
     const dt = Math.min(0.05, this.clock.getDelta());
+    if (this.lost) return; // nothing to draw on until the browser hands the context back
     this.time += dt;
     const t0 = performance.now();
+
+    if (this.touring && this.time >= this._tourNext && !this.controls.flying) {
+      this._tourAt = (this._tourAt + 1) % ROOMS.length;
+      this._tourNext = this.time + TOUR_STOP;
+      this.focusRoom(ROOMS[this._tourAt].id);
+    }
 
     // keep a followed person in the middle of the view
     if (this.following && !this.controls.flying) {
       const p = this.following.e.root.position;
-      this.controls.goal.target.lerp(new THREE.Vector3(p.x, p.y + 1.1, p.z), 1 - Math.exp(-dt * 4));
+      this._followTmp.set(p.x, p.y + 1.1, p.z);
+      this.controls.goal.target.lerp(this._followTmp, 1 - Math.exp(-dt * 4));
     }
     this.controls.update(dt);
+    // The farther the camera, the nearer plane can be pushed out, which buys depth precision where faces in one
+    // plane would otherwise flicker; close in it stays at 0.25 m for the room views.
+    const near = Math.min(2, Math.max(0.25, this.controls.state.dist * 0.02));
+    if (Math.abs(near - this.camera.near) > 0.01) {
+      this.camera.near = near;
+      this.camera.updateProjectionMatrix();
+    }
+    // Close in, whatever stands between the camera and the subject dissolves (see nearGone in material.js): from
+    // under half the way to the target, over a few metres. Far out the 12 m cap puts it all in front of the camera.
+    const dist = this.controls.state.dist;
+    const gone = Math.min(0.45 * dist, 12);
+    shared.uNearFade.value.set(gone, gone + Math.min(0.25 * dist, 5));
     // fades
     const k = 1 - Math.exp(-dt * 4);
     for (let i = 0; i < GROUP_COUNT; i++) this.fade[i] += (this.fadeGoal[i] - this.fade[i]) * k;
@@ -392,9 +539,18 @@ export class App {
     shared.uTime.value = this.time;
     shared.uCamPos.value.copy(this.camera.position);
 
+    // how often each figure needs working out depends on how it is seen (people/lod.js)
+    lodView.camera = this.camera;
+    lodView.height = window.innerHeight;
+    lodView.frame = this.renderer.info.render.frame;
+    lodView.following = this.following;
     this.world.update(this.time, dt);
-    for (const m of Object.values(this.mechs)) m.update && m.update(this.time, dt);
+    for (let i = 0; i < this.mechList.length; i++) {
+      const m = this.mechList[i];
+      if (m.update) m.update(this.time, dt);
+    }
     this.panel.update && this.panel.update(this.time);
+    this.audio.update(dt);
 
     this.pipeline.render(this.time);
     this.minimap.draw();
@@ -405,6 +561,8 @@ export class App {
 
     if (!this.ready) {
       this.ready = true;
+      performance.mark('castle-ready');
+      clearTimeout(this._slow);
       document.getElementById('loading').classList.add('done');
     }
   }
@@ -431,13 +589,22 @@ export class App {
     s.el.textContent = [
       `${fps.toFixed(fps < 10 ? 1 : 0)} fps  worst ${s.worst.toFixed(0)} ms`,
       `cpu ${(s.cpu / s.frames).toFixed(1)} ms/frame`,
-      `${p.calls} draws  ${(p.tris / 1000).toFixed(0)}k tris`,
+      `${p.calls} draws  ${(p.tris / 1000).toFixed(0)}k tris  ${p.lights} lights`,
       `${p.size.W}\u00d7${p.size.H}  scale ${p.scale.toFixed(2)}`,
+      this._loadLine(),
     ].join('\n');
     s.frames = 0;
     s.cpu = 0;
     s.worst = 0;
     s.t0 = now;
+  }
+
+  // how long the page took to come up: building the castle, compiling its shaders, drawing the first frame
+  _loadLine() {
+    if (this._load) return this._load;
+    const at = (n) => performance.getEntriesByName(n)[0]?.startTime ?? 0;
+    const s = (a, b) => ((at(b) - at(a)) / 1000).toFixed(1);
+    return (this._load = `load: build ${s('castle-start', 'castle-built')} s, shaders ${s('castle-built', 'castle-ready')} s`);
   }
 
   // drop resolution a little if frames are slow

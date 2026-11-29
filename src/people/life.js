@@ -10,6 +10,7 @@ import { Hen, Hound, Sheep, Bird } from './creatures.js';
 import { Banner } from './banners.js';
 import { carried } from './propsCarried.js';
 import { partGeo, figureMaterial, mesh, rig } from './parts.js';
+import { runFlying, still } from './lod.js';
 
 // Life about the castle beyond the service rooms: people at work in the
 // wards, hens, hounds, a flock on the hill, birds over the towers and
@@ -225,10 +226,11 @@ export function buildLife({ scene, add, fig }) {
   }
   for (const bd of birds) {
     rig(bd.root);
+    still(bd.root);
     scene.add(bd.root);
   }
   updaters.push((t) => {
-    for (const bd of birds) bd.update(t);
+    for (let i = 0; i < birds.length; i++) runFlying(birds[i], t, i);
   });
 
   // ---- banners ---------------------------------------------------------------

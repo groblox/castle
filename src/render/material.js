@@ -3,6 +3,7 @@ import { GROUP_COUNT } from '../castle/rooms.js';
 import { SITE_ID } from '../site.js';
 import { ABERWEN_GLSL } from '../castle/shader.js';
 import { AGUZADERAS_GLSL } from '../aguzaderas/shader.js';
+import { mulberry32 } from './paper.js';
 
 // the parts of the shader that know the plan of the castle on show
 const SITE_GLSL = SITE_ID === 'aguzaderas' ? AGUZADERAS_GLSL : ABERWEN_GLSL;
@@ -14,6 +15,31 @@ const SITE_GLSL = SITE_ID === 'aguzaderas' ? AGUZADERAS_GLSL : ABERWEN_GLSL;
 // Geometry attributes: position, normal, acol (rgb), info (kind, label, group).
 
 export const MAX_FIRES = 32;
+// A fire's light is windowed to nothing at this distance (see the light loop), so lights farther than this from
+// everything in view are left out of the frame's table.
+export const LIGHT_REACH = 21.7;
+const NOISE_SIZE = 64;
+// Parts a merged figure can have: the size of the uParts uniform array (see rig() in people/parts.js).
+export const RIG_PARTS = 16;
+
+/**
+ * Smooth noise comes from a small repeating 3D texture of random values: one
+ * filtered lookup where hashing the eight corners of a cell took eight hashes
+ * (and the washes use four octaves of it, twice, on every pixel).
+ */
+function makeNoiseTexture(n = NOISE_SIZE) {
+  const data = new Uint8Array(n * n * n);
+  const rnd = mulberry32(1410);
+  for (let i = 0; i < data.length; i++) data[i] = Math.floor(rnd() * 256);
+  const tex = new THREE.Data3DTexture(data, n, n, n);
+  tex.format = THREE.RedFormat;
+  tex.type = THREE.UnsignedByteType;
+  tex.minFilter = tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = tex.wrapR = THREE.RepeatWrapping;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 export const shared = {
   // fade per group, four groups to a vec4 (set them with setFades)
@@ -31,29 +57,82 @@ export const shared = {
   // 1 = bright day, 0 = dusk. The default is a grey late-autumn morning.
   uDay: { value: 0.25 },
   uGlowAmt: { value: 0.8 },
+  // view depths, in metres: everything nearer than x is dissolved away, everything beyond y is kept
+  uNearFade: { value: new THREE.Vector2(-2, -1) },
+  tNoise: { value: makeNoiseTexture() },
+  // the sun's shadow map (see shadow.js): the map, world -> map, and (one texel in uv, strength, one texel in
+  // metres, depth bias). The strength is 0 until the map has been drawn.
+  tShadow: { value: null },
+  uShadowMat: { value: new THREE.Matrix4() },
+  uShadowInfo: { value: new THREE.Vector4(1 / 2048, 0, 0.05, 0.0005) },
 };
 
-// The light and fade tables live in a uniform buffer shared by every surface
-// (block Tables, at binding point 0, where every block starts out). As plain
-// uniform arrays three.js uploaded them all over again at every change of
-// material, and there is one material per figure; this way they go up once a
-// frame, in one call, before the scene pass begins (uploadTables, called by
-// the pipeline). three.js's own uniform groups write element by element and
-// would claim binding point 0 for themselves. Every element is a vec4, so the
-// std140 layout is simply the tables one after another.
-const TABLES = ['uFirePos', 'uFireCol', 'uFade'];
-const tableData = new Float32Array((MAX_FIRES * 2 + GROUP_COUNT / 4) * 4);
+// The light, fade and per-frame scene tables live in a uniform buffer shared by
+// every surface (block Tables, at binding point 0, where every block starts
+// out). As plain uniforms three.js checked and re-uploaded them at every change
+// of material, and there is one material per figure; this way they go up once a
+// frame, in one call, before the scene pass begins (uploadTables, called by the
+// pipeline). three.js's own uniform groups write element by element and would
+// claim binding point 0 for themselves. Every element is a vec4 or mat4, so the
+// std140 layout is simply the fields one after another.
+const TABLES = [
+  'uFirePos', 'uFireCol', 'uFade', 'uTime', 'uDay', 'uFocusAmt',
+  'uFocusMin', 'uFocusMax', 'uCamPos', 'uSunDir', 'uPaper',
+  'uNearFade', 'uShadowInfo', 'uShadowMat', 'uGlowAmt',
+];
+const FADE_AT = MAX_FIRES * 2 * 4;
+const INFO_AT = FADE_AT + GROUP_COUNT;
+const FRAME_AT = INFO_AT + 4;
+const SHADOW_MAT_AT = FRAME_AT + 7 * 4;
+const tableData = new Float32Array(SHADOW_MAT_AT + 16);
 let tableBuf = null;
+let tableGl = null;
+const _sphere = new THREE.Sphere(new THREE.Vector3(), LIGHT_REACH);
 
-export function uploadTables(gl) {
-  let o = 0;
-  for (const k of TABLES) {
-    for (const v of shared[k].value) {
-      v.toArray(tableData, o);
-      o += 4;
+/**
+ * Send the frame's tables to the GPU. Only the lights that are burning and can
+ * reach something in view go up, packed to the front of the table, so indoors
+ * the shader's light loop is a handful of turns rather than thirty-two.
+ * Returns the number of lights sent.
+ */
+export function uploadTables(gl, frustum = null) {
+  let n = 0;
+  for (let i = 0; i < MAX_FIRES; i++) {
+    const p = shared.uFirePos.value[i];
+    if (!(p.w > 0)) continue;
+    if (frustum) {
+      _sphere.center.set(p.x, p.y, p.z);
+      if (!frustum.intersectsSphere(_sphere)) continue;
     }
+    p.toArray(tableData, n * 4);
+    shared.uFireCol.value[i].toArray(tableData, (MAX_FIRES + n) * 4);
+    n++;
   }
-  if (!tableBuf) {
+  let o = FADE_AT;
+  for (const v of shared.uFade.value) {
+    v.toArray(tableData, o);
+    o += 4;
+  }
+  tableData[INFO_AT] = n;
+  tableData[INFO_AT + 1] = shared.uTime.value;
+  tableData[INFO_AT + 2] = shared.uDay.value;
+  tableData[INFO_AT + 3] = shared.uFocusAmt.value;
+  shared.uFocusMin.value.toArray(tableData, FRAME_AT);
+  shared.uFocusMax.value.toArray(tableData, FRAME_AT + 4);
+  shared.uCamPos.value.toArray(tableData, FRAME_AT + 8);
+  shared.uSunDir.value.toArray(tableData, FRAME_AT + 12);
+  const pp = shared.uPaper.value;
+  tableData[FRAME_AT + 16] = pp.r;
+  tableData[FRAME_AT + 17] = pp.g;
+  tableData[FRAME_AT + 18] = pp.b;
+  const nf = shared.uNearFade.value;
+  tableData[FRAME_AT + 20] = nf.x;
+  tableData[FRAME_AT + 21] = nf.y;
+  shared.uShadowInfo.value.toArray(tableData, FRAME_AT + 24);
+  tableData.set(shared.uShadowMat.value.elements, SHADOW_MAT_AT);
+  // a new context (after one was lost) needs a new buffer
+  if (!tableBuf || tableGl !== gl) {
+    tableGl = gl;
     tableBuf = gl.createBuffer();
     gl.bindBuffer(gl.UNIFORM_BUFFER, tableBuf);
     gl.bufferData(gl.UNIFORM_BUFFER, tableData.byteLength, gl.DYNAMIC_DRAW);
@@ -62,6 +141,12 @@ export function uploadTables(gl) {
   gl.bindBuffer(gl.UNIFORM_BUFFER, tableBuf);
   gl.bufferSubData(gl.UNIFORM_BUFFER, 0, tableData);
   gl.bindBuffer(gl.UNIFORM_BUFFER, null);
+  return n;
+}
+
+/** Forget the tables' buffer: the drawing context was lost, and the buffer with it. */
+export function resetTables() {
+  tableBuf = null;
 }
 
 const TABLES_GLSL = /* glsl */ `
@@ -69,7 +154,36 @@ layout(std140) uniform Tables {
   vec4 uFirePos[${MAX_FIRES}];
   vec4 uFireCol[${MAX_FIRES}];
   vec4 uFade[${GROUP_COUNT / 4}];
+  vec4 uTableInfo; // x: light count, y: time, z: day, w: focusAmt
+  vec4 uFocusMin4;
+  vec4 uFocusMax4;
+  vec4 uCamPos4;
+  vec4 uSunDir4;
+  vec4 uPaper4;
+  vec4 uNearFade4;
+  vec4 uShadowInfo;
+  mat4 uShadowMat;
 };
+#define uTime uTableInfo.y
+#define uDay uTableInfo.z
+#define uFocusAmt uTableInfo.w
+#define uFocusMin uFocusMin4.xyz
+#define uFocusMax uFocusMax4.xyz
+#define uCamPos uCamPos4.xyz
+#define uSunDir uSunDir4.xyz
+#define uPaper uPaper4.rgb
+#define uNearFade uNearFade4.xy
+`;
+
+const NEAR_GLSL = /* glsl */ `
+in float vViewZ;
+// What is close to the camera is dissolved in a screen-door of fine noise, so a wall in the way of a close view
+// thins out to show the room behind it. (Not blended: the colour, normal, label and depth targets cannot be.)
+// The depth pre-pass makes the same choice, pixel for pixel.
+bool nearGone() {
+  float keep = smoothstep(uNearFade.x, uNearFade.y, vViewZ);
+  return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= keep;
+}
 `;
 
 /** Set the fade of every group from an array of GROUP_COUNT numbers. */
@@ -78,13 +192,16 @@ export function setFades(f) {
 }
 
 // the per-material uniforms: the shared ones less the tables
+// (uRig and uBanner are stated by every material: uniforms belong to the program, which all of them share, and
+// one left unsaid would keep whatever the last figure or banner drawn had set)
 function surfaceUniforms(own) {
-  const u = { ...shared, ...own };
+  const u = { ...shared, uRig: { value: 0 }, uBanner: { value: 0 }, ...own };
   for (const k of TABLES) delete u[k];
   return u;
 }
 
 const vertex = /* glsl */ `
+#define RIG_PARTS ${RIG_PARTS}
 // the depth pre-pass must land on exactly the same depths as the full pass
 invariant gl_Position;
 in vec3 acol;
@@ -94,18 +211,15 @@ uniform float uGroupOverride;
 uniform float uLabelOverride;
 uniform vec3 uTint;
 uniform float uTintAmt;
-uniform vec3 uFocusMin;
-uniform vec3 uFocusMax;
-uniform float uFocusAmt;
-#ifdef RIGID_PARTS
-// a merged figure: each vertex follows the joint of its body part
+// One program draws everything, so the long fragment shader is compiled once (on Windows each program takes
+// Direct3D a second or two, the first time the page is opened). What differs is switched by two uniforms:
+// uRig is 1 for a merged figure, each of whose vertices follows the joint of its body part;
 in float part;
-uniform mat4 uParts[RIGID_PARTS];
-#endif
-#ifdef BANNER
-// cloth streaming in the wind, rippled here rather than rebuilt on the CPU:
-// position.xy holds the point's place (u along, v down) on the cloth
-uniform float uTime;
+uniform float uRig;
+uniform mat4 uParts[RIG_PARTS];
+// uBanner is 1 for cloth streaming in the wind, rippled here rather than rebuilt on the CPU:
+// position.xy holds the point's place (u along, v down) on the cloth, position.z which face of it (+1 or -1)
+uniform float uBanner;
 uniform vec3 uBannerTop;  // x, y, z where the cloth meets the pole
 uniform vec4 uBannerSize; // length, depth, phase, 1 for a tapering pennon
 uniform vec2 uBannerWind; // wind direction (x, z)
@@ -122,40 +236,53 @@ vec3 bannerAt(vec2 q) {
   vec2 xz = uBannerTop.xz + uBannerWind * along + vec2(-uBannerWind.y, uBannerWind.x) * wave;
   return vec3(xz.x, uBannerTop.y - vv * uBannerSize.y - droop, xz.y);
 }
-#endif
 
 out vec3 vWorld;
 out vec3 vNormal;
+// Where the surface patterns are drawn from. For the castle itself this is the world position; for anything that
+// moves (people, beasts, the parts of a mechanism, a banner) it is the point's own place on its body, so that
+// fur, weave and grain travel with it and do not swim across it as it walks.
+out vec3 vPat;
+out vec3 vPatN;
 out vec3 vCol;
 flat out vec3 vInfo;
 out float vFade;
 out float vHide;
+out float vViewZ;
 
 void main() {
   mat4 m = modelMatrix;
 #ifdef USE_INSTANCING
   m = m * instanceMatrix;
 #endif
-#ifdef RIGID_PARTS
-  m = m * uParts[int(part + 0.5)];
-#endif
+  vec3 pat = position;
+  if (uRig > 0.5) {
+    m = m * uParts[int(part + 0.5)];
+    pat += part * 1.37; // a different stretch of the wash on each limb
+  }
   vec3 pos = position;
   vec3 nrm = normal;
-#ifdef BANNER
-  pos = bannerAt(position.xy);
-  vec2 su = vec2(uBannerStep.x, 0.0);
-  vec2 sv = vec2(0.0, uBannerStep.y);
-  nrm = normalize(cross(bannerAt(position.xy + su) - bannerAt(position.xy - su), bannerAt(position.xy + sv) - bannerAt(position.xy - sv)));
-#endif
+  vec3 patN = normal;
+  if (uBanner > 0.5) {
+    pos = bannerAt(position.xy);
+    vec2 su = vec2(uBannerStep.x, 0.0);
+    vec2 sv = vec2(0.0, uBannerStep.y);
+    nrm = position.z * normalize(cross(bannerAt(position.xy + su) - bannerAt(position.xy - su), bannerAt(position.xy + sv) - bannerAt(position.xy - sv)));
+    pat = vec3(position.x * uBannerSize.x, -position.y * uBannerSize.y, 0.0);
+    patN = vec3(0.0, 0.0, 1.0);
+  }
   vec4 wp = m * vec4(pos, 1.0);
   vWorld = wp.xyz;
   vNormal = normalize(mat3(m) * nrm);
+  bool own = uLabelOverride >= 0.0; // a figure or a moving part, with a label of its own
+  vPat = own ? pat + fract(uLabelOverride * 0.37) * 9.0 : wp.xyz;
+  vPatN = own ? patN : vNormal;
   vCol = mix(acol, uTint, uTintAmt);
 #ifdef USE_INSTANCING_COLOR
   vCol *= instanceColor;
 #endif
   float grp = uGroupOverride >= 0.0 ? uGroupOverride : info.z;
-  float lb = uLabelOverride >= 0.0 ? uLabelOverride : info.y;
+  float lb = own ? uLabelOverride : info.y;
   vInfo = vec3(info.x, lb, grp);
   vec3 outside = max(uFocusMin - wp.xyz, wp.xyz - uFocusMax);
   float od = length(max(outside, 0.0));
@@ -164,35 +291,46 @@ void main() {
   vHide = gf;
   vFade = max(gf, uFocusAmt * smoothstep(0.0, 1.2, od));
   vec4 mv = viewMatrix * wp;
-  // cut faces win depth ties with the interior faces of touching solids
+  // Depth ties. Solids of the plan touch and overlap, leaving faces in one plane; left alone they flicker as
+  // the camera moves. So each surface is drawn a hair nearer the camera, by an amount fixed by its label and kind, and
+  // two coplanar faces always resolve the same way. Cut faces (and cut masonry over the earth it is bedded in) are
+  // pulled further so they win over everything. The pull grows with distance, as 24-bit depth steps are centimetres
+  // wide far off. Figures keep their own labels and layers, so they are left out.
   float kd = info.x;
-  if (kd == 2.0 || kd == 13.0 || kd == 14.0 || kd == 17.0) mv.xyz *= 1.0 - 0.02 / max(length(mv.xyz), 0.1);
+  float h = fract(lb * 0.618 + kd * 0.382);
+  float pull = 0.0;
+  if (kd == 2.0 || kd == 13.0 || kd == 14.0 || kd == 17.0) pull = max(0.02 / max(length(mv.xyz), 0.1), 0.0005) * (kd == 2.0 ? 2.0 : 1.0) * (1.0 + 0.3 * h);
+  else if (!own) pull = 0.00008 * h; // under 1 cm out to 100 m: less than the straw and rugs laid on floors
+  mv.xyz *= 1.0 - pull;
+  vViewZ = -mv.z;
   gl_Position = projectionMatrix * mv;
 }
 `;
 
 const fragment = /* glsl */ `
 precision highp float;
+precision highp sampler3D;
+precision highp sampler2DShadow;
 #define MAX_FIRES ${MAX_FIRES}
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out vec4 oNormal;
 layout(location = 2) out vec4 oLabel;
 
-uniform vec3 uSunDir;
-uniform float uTime;
 ${TABLES_GLSL}
-uniform vec3 uPaper;
-uniform vec3 uCamPos;
 uniform float uEmissive;
 uniform float uOpacity;
-uniform float uDay;
+uniform sampler3D tNoise;
+uniform sampler2DShadow tShadow;
 
 in vec3 vWorld;
 in vec3 vNormal;
+in vec3 vPat;
+in vec3 vPatN;
 in vec3 vCol;
 flat in vec3 vInfo;
 in float vFade;
 in float vHide;
+${NEAR_GLSL}
 
 // ---- noise -----------------------------------------------------------------
 float hash12(vec2 p) {
@@ -205,30 +343,57 @@ float hash13(vec3 p3) {
   p3 += dot(p3, p3.zyx + 31.32);
   return fract((p3.x + p3.y) * p3.z);
 }
+// Smooth value noise: random values on a unit lattice, read from the noise texture. Bending the lookup towards
+// the texel centres (the smoothstep) leaves the texture's own filtering to round the blend off.
+// textureLod, here and everywhere: an explicit level asks for no screen-space derivative (see the footprints below).
 float vnoise(vec3 p) {
   vec3 i = floor(p);
-  vec3 f = fract(p);
+  vec3 f = p - i;
   f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), f.x),
-                 mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), f.x), f.y),
-             mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), f.x),
-                 mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  return textureLod(tNoise, (i + f + 0.5) * ${(1 / NOISE_SIZE).toFixed(8)}, 0.0).r;
 }
 float fbm(vec3 p) {
-  float a = 0.5, s = 0.0;
-  for (int i = 0; i < 4; i++) { s += a * vnoise(p); p *= 2.03; a *= 0.5; }
+  float s = 0.5 * vnoise(p);
+  s += 0.25 * vnoise(p * 2.03 + vec3(17.1, 31.7, 9.3));
+  s += 0.125 * vnoise(p * 4.12 + vec3(5.3, 71.9, 43.1));
+  s += 0.0625 * vnoise(p * 8.37 + vec3(61.7, 13.3, 27.9));
+  return s;
+}
+// Three-octave fbm for fine washes and weathering: saves a 3D texture fetch per call with negligible visual difference.
+float fbm3(vec3 p) {
+  float s = 0.5714 * vnoise(p);
+  s += 0.2857 * vnoise(p * 2.03 + vec3(17.1, 31.7, 9.3));
+  s += 0.1429 * vnoise(p * 4.12 + vec3(5.3, 71.9, 43.1));
   return s;
 }
 
-// Thin ink line where coordinate c crosses a multiple of 1.0, ~1px wide.
-float gridLine(float c, float w) {
+// ---- footprints ------------------------------------------------------------
+// How fast things change across one pixel: needed to draw a line a pixel wide and to fade a pattern out before
+// its cells shrink below a few pixels. Every screen-space derivative is taken once, at the top of main(), outside
+// all branches, and the patterns work out their own footprints from those by the chain rule. Direct3D (every
+// Windows browser) cannot take a derivative inside a branch: given one, its compiler runs every branch of the
+// shader for every pixel, and on a shader this size it ran out of memory instead and drew nothing at all.
+vec2 gUx, gUy;   // d(uv) across one pixel in x and in y
+vec3 gWx, gWy;   // d(pattern position)
+vec2 gB, gB2;    // d(blot), d(blot2): the two wash noises, which bend some of the lines
+float gFu, gFv;  // footprints of uv.x and uv.y (what fwidth would give)
+vec3 gFw;        // and of the pattern position
+
+float fwU(vec2 a) { return abs(dot(a, gUx)) + abs(dot(a, gUy)); }
+float fwW(vec3 a) { return abs(dot(a, gWx)) + abs(dot(a, gWy)); }
+// footprint of dot(a, uv) + s * blot2, and of dot(a, position) + s * blot2
+float fwUB(vec2 a, float s) { return abs(dot(a, gUx) + s * gB2.x) + abs(dot(a, gUy) + s * gB2.y); }
+float fwWB(vec3 a, float s) { return abs(dot(a, gWx) + s * gB2.x) + abs(dot(a, gWy) + s * gB2.y); }
+
+// Thin ink line where coordinate c (footprint fw) crosses a multiple of 1.0, about a pixel wide.
+float line(float c, float fw, float w) {
   float d = abs(fract(c + 0.5) - 0.5);
-  float fw = max(fwidth(c), 1e-4);
+  fw = max(fw, 1e-4);
   return 1.0 - smoothstep(w * fw, (w + 1.0) * fw, d);
 }
-// fade a pattern out when its cells get smaller than a few pixels
-float lod(float c, float px) {
-  return 1.0 - smoothstep(0.12, 0.35, fwidth(c) * px);
+// fade a pattern out when its cells (footprint fw per pixel) get smaller than a few pixels
+float lodF(float fw, float px) {
+  return 1.0 - smoothstep(0.12, 0.35, fw * px);
 }
 
 // 2D coordinates on a face: u along the face horizontally, v up (or z on floors).
@@ -239,16 +404,25 @@ vec2 faceUV(vec3 p, vec3 n) {
   return vec2(dot(p.xz, t), p.y);
 }
 
-// Masonry: courses with staggered joints. Returns (line, stone-id hash).
-vec2 masonry(vec2 uv, float courseH, float stoneL) {
-  float row = floor(uv.y / courseH);
-  float h = hash12(vec2(row, 7.1));
-  float u = uv.x / stoneL + h * 3.7;
-  float cell = floor(u + 0.35 * hash12(vec2(row, floor(u))));
-  float lineH = gridLine(uv.y / courseH, 0.6);
-  float lineV = gridLine(u + 0.35 * hash12(vec2(row, floor(u))), 0.6);
-  float l = max(lineH, lineV) * lod(uv.y / courseH, 1.0);
-  return vec2(l, hash12(vec2(row, cell)));
+// Masonry: courses with staggered joints, each perpend set a little off its mark.
+// Returns (joint line, stone-id hash, height within the course 0..1, 1 while the courses are wide enough to see).
+vec4 masonry(vec2 uv, float courseH, float stoneL) {
+  float v = uv.y / courseH;
+  float row = floor(v);
+  float u = uv.x / stoneL + hash12(vec2(row, 7.1)) * 3.7;
+  float i = floor(u);
+  float f = u - i;
+  float j0 = 0.35 * hash12(vec2(row, i));       // where this stone's left joint falls
+  float j1 = 0.35 * hash12(vec2(row, i + 1.0)); // and the next stone's
+  float cell = f < j0 ? i - 1.0 : i;
+  float dU = min(abs(f - j0), 1.0 + j1 - f);
+  float dV = abs(fract(v + 0.5) - 0.5);
+  float fu = max(gFu / stoneL, 1e-4);
+  float fv = max(gFv / courseH, 1e-4);
+  float lineH = 1.0 - smoothstep(0.6 * fv, 1.6 * fv, dV);
+  float lineV = 1.0 - smoothstep(0.6 * fu, 1.6 * fu, dU);
+  float see = lodF(fv, 1.0);
+  return vec4(max(lineH, lineV) * see, hash12(vec2(row, cell)), v - row, see);
 }
 
 // Irregular rubble: returns (edge distance F2-F1, cell id)
@@ -276,37 +450,73 @@ float lichen(vec2 uv, float scale, float density) {
   float r = 0.12 + 0.28 * hash12(c + 1.3);
   float d = length(fract(q) - o);
   float on = step(1.0 - density, hash12(c + 5.5));
-  return on * (1.0 - smoothstep(r * 0.6, r, d)) * lod(q.x, 1.0);
+  return on * (1.0 - smoothstep(r * 0.6, r, d)) * lodF(gFu * scale, 1.0);
+}
+
+// The sun's cast shadow at a point: 1 in the light, 0 in shadow. Four filtered taps a texel or so apart, the
+// lookup nudged by the wash noise so the edge of the shadow is soft and a little ragged, like the edge of a wash.
+float sunlit(vec3 p, vec3 N, float ndl, vec2 jit) {
+  if (uShadowInfo.y <= 0.0) return 1.0;
+  // start a little off the surface, more where the light only grazes it
+  vec3 q = (uShadowMat * vec4(p + N * uShadowInfo.z * (1.6 + 2.4 * (1.0 - clamp(ndl, 0.0, 1.0))), 1.0)).xyz;
+  if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
+  q.z -= uShadowInfo.w;
+  q.xy += (jit - 0.5) * uShadowInfo.x * 3.0;
+  float r = uShadowInfo.x * 1.1;
+  float s = textureLod(tShadow, q + vec3(-r, -r * 0.35, 0.0), 0.0)
+          + textureLod(tShadow, q + vec3(r * 0.35, -r, 0.0), 0.0)
+          + textureLod(tShadow, q + vec3(r, r * 0.35, 0.0), 0.0)
+          + textureLod(tShadow, q + vec3(-r * 0.35, r, 0.0), 0.0);
+  return mix(1.0, s * 0.25, uShadowInfo.y);
 }
 
 void main() {
-  if (vHide > 0.97) discard;
+  if (vHide > 0.97 || nearGone()) discard;
   float kind = vInfo.x;
   int k = int(kind + 0.5);
   vec3 N = normalize(vNormal);
-  if (!gl_FrontFacing) N = -N;
+  vec3 PN = normalize(vPatN);
+  if (!gl_FrontFacing) { N = -N; PN = -PN; }
+  vec3 P = vPat;
   vec3 base = vCol;
-  float ink = 0.0; // procedural ink lines (0..1)
+  float ink = 0.0;   // procedural ink lines (0..1)
+  float sheen = 0.0; // light glancing off metal and water, left as bare paper
   // the outer sides of the terrain block are section faces too
   if (k == 5 && sectionSide(vWorld, N)) k = 14;
   bool cut = (k == 2 || k == 13 || k == 14 || k == 17);
   bool unlit = (k == 8);
 
-  vec2 uv = faceUV(vWorld, N);
-  // pigment variation, a soft blotchy wash in world space
-  float blot = fbm(vWorld * 0.35);
-  // a finer one, only for the kinds that use it (fbm is not cheap)
-  float blot2 = (k == 3 || k == 13 || k == 6 || k == 9 || k == 18 || k == 19 || unlit) ? fbm(vWorld * 1.7 + 11.0) : 0.0;
+  vec2 uv = faceUV(P, PN);
+  // pigment variation, a soft blotchy wash, and a finer one
+  float blot = fbm(P * 0.35);
+  float blot2 = fbm3(P * 1.7 + 11.0);
+
+  // every derivative the patterns need, taken here and nowhere else (see the footprints above)
+  gUx = dFdx(uv);
+  gUy = dFdy(uv);
+  gWx = dFdx(P);
+  gWy = dFdy(P);
+  gB = vec2(dFdx(blot), dFdy(blot));
+  gB2 = vec2(dFdx(blot2), dFdy(blot2));
+  gFu = abs(gUx.x) + abs(gUy.x);
+  gFv = abs(gUx.y) + abs(gUy.y);
+  gFw = abs(gWx) + abs(gWy);
+  float fuv = max(gFu, gFv);
 
   if (k == 1) { // stone: coursed rubble with dressed quoins
-    vec2 m = masonry(uv, 0.42, 0.9);
+    vec4 m = masonry(uv, 0.42, 0.9);
     ink = m.x * 0.26;
     base *= 0.93 + 0.12 * m.y;
+    // each stone stands a little proud of its bed: light along its top arris, a shadow line under it
+    base *= 1.0 + m.w * (0.04 * smoothstep(0.7, 0.95, m.z) - 0.075 * (1.0 - smoothstep(0.02, 0.22, m.z)));
+    // close to, the faces are pitted and pecked by the mason's axe
+    float peck = step(0.88, hash12(floor(uv * 27.0) + m.y * 40.0)) * lodF(fuv * 27.0, 1.5);
+    base *= 1.0 - peck * 0.08;
     // putlog holes in diagonal runs on tall walls
     vec2 pg = vec2(uv.x / 3.1 + floor(uv.y / 1.3) * 0.37, uv.y / 1.3);
     vec2 pf = fract(pg);
     float hole = step(abs(pf.x - 0.5), 0.035) * step(abs(pf.y - 0.5), 0.07) * step(2.5, vWorld.y) * step(0.6, hash12(floor(pg)));
-    ink = max(ink, hole * 0.75 * lod(uv.y, 3.0));
+    ink = max(ink, hole * 0.75 * lodF(gFv, 3.0));
     // stones from different beds: some warmer, some greyer
     float bed = hash12(vec2(m.y * 91.0, 4.0));
     base *= mix(vec3(1.0), bed > 0.5 ? vec3(1.06, 0.99, 0.9) : vec3(0.94, 0.97, 1.02), abs(bed - 0.5) * 1.2);
@@ -324,219 +534,295 @@ void main() {
       base = mix(base, hash12(floor(uv * 2.6)) > 0.4 ? vec3(0.76, 0.78, 0.68) : vec3(0.8, 0.72, 0.54), li * 0.38);
     } else if (N.y > 0.5) {
       // moss and lichen on wall tops and ledges
-      float moss = smoothstep(0.5, 0.7, fbm(vWorld * 1.3 + 4.0));
+      float moss = smoothstep(0.5, 0.7, fbm3(vWorld * 1.3 + 4.0));
       base = mix(base, vec3(0.55, 0.6, 0.36), moss * 0.45);
       base = mix(base, vec3(0.8, 0.72, 0.52), lichen(uv, 3.0, 0.14) * 0.4);
     }
   } else if (k == 2) { // cut stone: rubble core in section, with light hatching
     vec2 q = vec2(uv.x / 0.5, uv.y / 0.34);
     vec2 rb = rubble(q);
-    float fw = max(fwidth(q.x), 1e-4);
-    float joint = (1.0 - smoothstep(0.6 * fw, 1.6 * fw + 0.04, rb.x)) * lod(q.x, 1.2);
-    float hatch = gridLine((uv.x - uv.y) * 3.0, 0.4) * lod((uv.x - uv.y) * 3.0, 1.0);
+    float fw = max(gFu / 0.5, 1e-4);
+    float joint = (1.0 - smoothstep(0.6 * fw, 1.6 * fw + 0.04, rb.x)) * lodF(fw, 1.2);
+    float hf = fwU(vec2(3.0, -3.0));
+    float hatch = line((uv.x - uv.y) * 3.0, hf, 0.4) * lodF(hf, 1.0);
     ink = max(joint * 0.5, hatch * 0.16);
     base *= 0.88 + 0.2 * rb.y;
   } else if (k == 3 || k == 13) { // timber / end grain
-    float g = gridLine((uv.x + uv.y) * 6.0 + blot2 * 3.0, 0.3) * lod((uv.x + uv.y) * 6.0, 1.0);
+    float g = line((uv.x + uv.y) * 6.0 + blot2 * 3.0, fwUB(vec2(6.0), 3.0), 0.3) * lodF(fwU(vec2(6.0)), 1.0);
     ink = g * 0.12;
     // old timber: uneven colour, darker checks and weathered grey where it faces the sky
     base *= 0.9 + 0.18 * vnoise(vec3(uv * vec2(0.8, 6.0), 2.0));
     if (N.y > 0.6) base = mix(base, vec3(dot(base, vec3(0.33))) * vec3(0.98, 0.98, 1.0), 0.25);
     if (k == 13) {
-      float ring = gridLine(length(fract(uv * 2.5) - 0.5) * 7.0, 0.4) * lod(uv.x * 2.5, 2.0);
+      vec2 rc = fract(uv * 2.5) - 0.5;
+      float rl = length(rc);
+      float ring = line(rl * 7.0, fwU(rc / max(rl, 1e-3) * 17.5), 0.4) * lodF(gFu * 2.5, 2.0);
       ink = max(0.12, ring * 0.35);
     }
   } else if (k == 4) { // roof slates
     vec2 su = vec2(uv.x / 0.35, uv.y / 0.22);
     float row = floor(su.y);
-    float l = max(gridLine(su.y, 0.6), gridLine(su.x + hash12(vec2(row, 3.0)) * 0.5 + row * 0.5, 0.5));
-    ink = l * 0.3 * lod(su.y, 1.0);
+    float fs = gFv / 0.22;
+    float see = lodF(fs, 1.0);
+    float l = max(line(su.y, fs, 0.6), line(su.x + hash12(vec2(row, 3.0)) * 0.5 + row * 0.5, gFu / 0.35, 0.5));
+    ink = l * 0.3 * see;
     float slate = hash12(vec2(row, floor(su.x + row * 0.5)));
     base *= 0.88 + 0.18 * slate;
+    // each course lies on the one below: its thick lower edge throws a line of shadow
+    base *= 1.0 - 0.08 * smoothstep(0.62, 1.0, su.y - row) * see;
     // the odd replaced slate, paler and bluer
     base = mix(base, base * vec3(1.08, 1.1, 1.16), step(0.95, slate));
     // moss in patches, mostly towards the eaves; lichen rosettes
-    float moss = smoothstep(0.52, 0.72, fbm(vWorld * 0.9 + 2.0)) * (0.5 + 0.5 * smoothstep(0.4, 0.0, fract(vWorld.y * 0.12)));
+    float moss = smoothstep(0.52, 0.72, fbm3(vWorld * 0.9 + 2.0)) * (0.5 + 0.5 * smoothstep(0.4, 0.0, fract(vWorld.y * 0.12)));
     base = mix(base, vec3(0.5, 0.56, 0.34), moss * 0.6);
     base = mix(base, vec3(0.82, 0.78, 0.62), lichen(uv, 4.0, 0.07) * 0.35);
     // streaks running down the slope
     base *= 1.0 - smoothstep(0.6, 0.85, vnoise(vec3(uv.x * 3.0, uv.y * 0.3, 7.0))) * 0.12;
   } else if (k == 14) { // rock in section: bedding planes and sparse hatching
+    float cb = cos(vWorld.x * 0.11 + 1.3) * 0.066;
     float strata = vWorld.y * 0.34 + sin(vWorld.x * 0.11 + 1.3) * 0.6 + blot * 1.0;
-    ink = gridLine(strata, 0.4) * 0.28 * lod(strata, 1.0);
-    float hatch = gridLine((vWorld.x + vWorld.y) * 1.4, 0.3) * lod((vWorld.x + vWorld.y) * 1.4, 1.0);
-    ink = max(ink, hatch * 0.1);
+    float sf = abs(0.34 * gWx.y + cb * gWx.x + gB.x) + abs(0.34 * gWy.y + cb * gWy.x + gB.y);
+    ink = line(strata, sf, 0.4) * 0.28 * lodF(sf, 1.0);
+    float hf = fwW(vec3(1.4, 1.4, 0.0));
+    ink = max(ink, line((vWorld.x + vWorld.y) * 1.4, hf, 0.3) * lodF(hf, 1.0) * 0.1);
     // vertical joints, each confined to its bed
     float band = floor(strata);
-    float jx = vWorld.x * (0.18 + 0.12 * hash12(vec2(band, 2.0))) + hash12(vec2(band, 5.0)) * 7.0;
-    float joint = gridLine(jx + 0.25 * fbm(vWorld * 0.9), 0.4) * step(0.8, hash12(vec2(band, floor(jx + 0.5))));
-    ink = max(ink, joint * 0.16 * lod(jx, 1.0));
+    float jk = 0.18 + 0.12 * hash12(vec2(band, 2.0));
+    float jx = vWorld.x * jk + hash12(vec2(band, 5.0)) * 7.0 + 0.5 * blot2;
+    float jf = fwWB(vec3(jk, 0.0, 0.0), 0.5);
+    float joint = line(jx, jf, 0.4) * step(0.8, hash12(vec2(band, floor(jx + 0.5))));
+    ink = max(ink, joint * 0.16 * lodF(gFw.x * jk, 1.0));
     // quartz veins and iron staining
-    float vein = gridLine((vWorld.x * 0.7 - vWorld.y * 1.1) * 0.25 + fbm(vWorld * 0.4) * 1.5, 0.6);
-    base = mix(base, vec3(0.86, 0.84, 0.78), vein * 0.5 * lod(vWorld.x * 0.2, 1.0));
-    base = mix(base, base * vec3(1.05, 0.94, 0.84), smoothstep(0.6, 0.8, fbm(vWorld * 0.12 + 9.0)) * 0.5);
+    float vf = abs(0.175 * gWx.x - 0.275 * gWx.y + 1.7 * gB.x) + abs(0.175 * gWy.x - 0.275 * gWy.y + 1.7 * gB.y);
+    float vein = line(vWorld.x * 0.175 - vWorld.y * 0.275 + blot * 1.7, vf, 0.6);
+    base = mix(base, vec3(0.86, 0.84, 0.78), vein * 0.5 * lodF(gFw.x * 0.2, 1.0));
+    base = mix(base, base * vec3(1.05, 0.94, 0.84), smoothstep(0.6, 0.8, fbm3(vWorld * 0.12 + 9.0)) * 0.5);
     base *= 0.9 + 0.2 * blot;
-    topsoil(vWorld, N, base, ink);
-  } else if (k == 17) { // earth in section
-    ink = step(0.93, hash12(floor(vWorld.xy * 9.0))) * 0.4 * lod(vWorld.x * 9.0, 1.0);
+    topsoil(vWorld, N, blot2, base, ink);
+  } else if (k == 17) { // earth in section: a stipple of small stones
+    vec2 ec = floor(uv * 9.0);
+    ink = step(0.93, hash12(ec)) * (1.0 - smoothstep(0.25, 0.45, length(fract(uv * 9.0) - 0.5))) * 0.45 * lodF(fuv * 9.0, 1.0);
+    base *= 0.92 + 0.16 * blot2;
   } else if (k == 5) { // rock surface: weathered beds and fissures on steep faces
     base *= 0.85 + 0.3 * blot;
     if (abs(N.y) < 0.6) {
+      float cs = cos(uv.x * 0.4) * 0.2;
       float strata = vWorld.y * 0.9 + sin(uv.x * 0.4) * 0.5 + blot * 1.5;
-      ink = gridLine(strata, 0.4) * 0.2 * lod(strata, 1.0);
-      float fis = gridLine(uv.x * 0.6 + fbm(vWorld * 0.8) * 1.2, 0.4) * step(0.5, hash12(vec2(floor(uv.x * 0.6 + 0.5), floor(strata))));
-      ink = max(ink, fis * 0.22 * lod(uv.x * 0.6, 1.0));
-      base = mix(base, vec3(0.6, 0.64, 0.46), smoothstep(0.62, 0.8, fbm(vWorld * 0.7)) * 0.45);
+      float sf = abs(0.9 * gWx.y + cs * gUx.x + 1.5 * gB.x) + abs(0.9 * gWy.y + cs * gUy.x + 1.5 * gB.y);
+      ink = line(strata, sf, 0.4) * 0.2 * lodF(sf, 1.0);
+      float fc = uv.x * 0.6 + blot2 * 1.1;
+      float fis = line(fc, fwUB(vec2(0.6, 0.0), 1.1), 0.4) * step(0.5, hash12(vec2(floor(fc + 0.5), floor(strata))));
+      ink = max(ink, fis * 0.22 * lodF(gFu * 0.6, 1.0));
+      base = mix(base, vec3(0.6, 0.64, 0.46), smoothstep(0.62, 0.8, fbm3(vWorld * 0.7)) * 0.45);
     }
   } else if (k == 6) { // ground: stippled turf or trodden earth
+    float fg = max(gFw.x, gFw.z);
     vec2 sc = floor(vWorld.xz * 6.0);
     float stip = step(0.86, hash12(sc)) * (1.0 - smoothstep(0.12, 0.22, length(fract(vWorld.xz * 6.0) - 0.5 + (vec2(hash12(sc + 3.0), hash12(sc + 5.0)) - 0.5) * 0.4)));
-    ink = stip * 0.25 * lod(vWorld.x * 6.0, 1.0);
+    ink = stip * 0.25 * lodF(fg * 6.0, 1.0);
     base *= 0.86 + 0.24 * blot;
     bool grass = base.g > base.r * 0.95;
     if (grass) {
       // tussocks, darker rushy patches and a scatter of flowers
-      float tuss = smoothstep(0.5, 0.75, fbm(vWorld * 0.8 + 3.0));
+      float tuss = smoothstep(0.5, 0.75, fbm3(vWorld * 0.8 + 3.0));
       base = mix(base, base * vec3(0.78, 0.86, 0.7), tuss * 0.7);
-      float tufts = gridLine(vWorld.x * 7.0 + blot2 * 3.0, 0.3) * step(0.6, blot2) * lod(vWorld.x * 7.0, 1.0);
+      // sun-bleached where the grass is thin
+      base = mix(base, base * vec3(1.07, 1.04, 0.9), smoothstep(0.56, 0.72, blot2) * 0.5);
+      float tufts = line(vWorld.x * 7.0 + blot2 * 3.0, fwWB(vec3(7.0, 0.0, 0.0), 3.0), 0.3) * step(0.6, blot2) * lodF(fg * 7.0, 1.0);
       ink = max(ink, tufts * 0.18);
       vec2 fc = floor(vWorld.xz * 3.0);
-      float fl = step(0.965, hash12(fc + 2.0)) * (1.0 - smoothstep(0.08, 0.16, length(fract(vWorld.xz * 3.0) - 0.5))) * lod(vWorld.x * 3.0, 1.2);
+      float fl = step(0.965, hash12(fc + 2.0)) * (1.0 - smoothstep(0.08, 0.16, length(fract(vWorld.xz * 3.0) - 0.5))) * lodF(fg * 3.0, 1.2);
       base = mix(base, hash12(fc) > 0.5 ? vec3(0.96, 0.94, 0.86) : vec3(0.93, 0.8, 0.32), fl * 0.8);
     } else {
       // trodden earth: damp hollows, pebbles and wheel ruts
-      float wetP = smoothstep(0.58, 0.72, fbm(vWorld * 0.45 + 6.0));
+      float wetP = smoothstep(0.58, 0.72, fbm3(vWorld * 0.45 + 6.0));
       base = mix(base, base * vec3(0.72, 0.72, 0.74), wetP * 0.6);
       vec2 pc = floor(vWorld.xz * 8.0);
+      float see = lodF(fg * 8.0, 1.0);
       float peb = step(0.9, hash12(pc + 4.0)) * (1.0 - smoothstep(0.15, 0.3, length(fract(vWorld.xz * 8.0) - 0.5)));
-      base = mix(base, vec3(0.62, 0.58, 0.52), peb * 0.5 * lod(vWorld.x * 8.0, 1.0));
-      ink = max(ink, peb * 0.2 * lod(vWorld.x * 8.0, 1.0));
+      base = mix(base, vec3(0.62, 0.58, 0.52), peb * 0.5 * see);
+      ink = max(ink, peb * 0.2 * see);
     }
   } else if (k == 9) { // floorboards
-    float l = gridLine(uv.y / 0.26, 0.5);
+    float bf = gFv / 0.26;
+    float see = lodF(bf, 1.0);
+    float l = line(uv.y / 0.26, bf, 0.5);
     float row = floor(uv.y / 0.26);
-    float e = gridLine(uv.x / 2.4 + hash12(vec2(row, 1.0)), 0.5);
-    ink = max(l, e) * 0.28 * lod(uv.y / 0.26, 1.0);
+    float e = line(uv.x / 2.4 + hash12(vec2(row, 1.0)), gFu / 2.4, 0.5);
+    ink = max(l, e) * 0.28 * see;
     base *= 0.92 + 0.14 * hash12(vec2(row, 2.0));
     // grain, knots and a worn, paler track down the middle of the room
-    ink = max(ink, gridLine(uv.y / 0.26 * 4.0 + blot2 * 2.0, 0.2) * 0.07 * lod(uv.y * 16.0, 1.0));
+    ink = max(ink, line(uv.y / 0.26 * 4.0 + blot2 * 2.0, fwUB(vec2(0.0, 4.0 / 0.26), 2.0), 0.2) * 0.07 * lodF(gFv * 16.0, 1.0));
     vec2 kc = vec2(floor(uv.x / 0.7), row);
     vec2 kp = vec2(fract(uv.x / 0.7) - hash12(kc) * 0.6 - 0.2, fract(uv.y / 0.26) - 0.5) * vec2(0.7 / 0.26, 1.0);
     float knot = step(0.82, hash12(kc + 8.0)) * (1.0 - smoothstep(0.08, 0.16, length(kp)));
-    ink = max(ink, knot * 0.45 * lod(uv.y / 0.26, 2.0));
-    base *= 1.0 + 0.06 * smoothstep(0.55, 0.8, fbm(vWorld * 0.5));
+    ink = max(ink, knot * 0.45 * lodF(bf, 2.0));
+    base *= 1.0 + 0.06 * smoothstep(0.55, 0.8, fbm3(vWorld * 0.5));
   } else if (k == 12) { // flagstones
-    vec2 m = masonry(uv, 0.7, 1.0);
+    vec4 m = masonry(uv, 0.7, 1.0);
     ink = m.x * 0.26;
     base *= 0.9 + 0.18 * m.y;
     // hollows worn into the flags, cracks, and dirt in the joints
-    base *= 1.0 + 0.07 * smoothstep(0.5, 0.75, fbm(vWorld * 0.7 + 1.0));
-    float crack = gridLine(uv.x * 1.3 + fbm(vWorld * 2.5) * 2.2, 0.3) * step(0.82, hash12(vec2(m.y * 37.0, 1.0)));
-    ink = max(ink, crack * 0.3 * lod(uv.x * 1.3, 1.0));
+    base *= 1.0 + 0.07 * smoothstep(0.5, 0.75, fbm3(vWorld * 0.7 + 1.0));
+    float crack = line(uv.x * 1.3 + blot2 * 2.4, fwUB(vec2(1.3, 0.0), 2.4), 0.3) * step(0.82, hash12(vec2(m.y * 37.0, 1.0)));
+    ink = max(ink, crack * 0.3 * lodF(gFu * 1.3, 1.0));
     base = mix(base, base * vec3(0.8, 0.82, 0.72), m.x * 0.5);
-  } else if (k == 7) { // water
-    base *= 0.9 + 0.15 * sin(vWorld.x * 3.0 + uTime * 1.5) * sin(vWorld.z * 2.0 - uTime);
+  } else if (k == 7) { // water: slow cross-ripples, the sky caught on their crests
+    base *= 0.9 + 0.14 * sin(vWorld.x * 3.0 + uTime * 1.5) * sin(vWorld.z * 2.0 - uTime);
+    float rip1 = vnoise(vec3(vWorld.x * 2.4 + uTime * 0.22, uTime * 0.28, vWorld.z * 5.5 - uTime * 0.12));
+    float rip2 = vnoise(vec3(vWorld.x * 4.2 - uTime * 0.16, uTime * 0.22 + 5.1, vWorld.z * 3.4 + uTime * 0.19));
+    float rip = rip1 * 0.62 + rip2 * 0.38;
+    sheen = smoothstep(0.62, 0.77, rip) * 0.6;
+    ink = (1.0 - smoothstep(0.22, 0.3, rip)) * 0.14 * lodF(gFw.z * 5.5, 1.0);
   } else if (k == 10) { // limewash: smoke-browned towards the top, scuffed near the floor
-    base *= 1.0 - 0.1 * smoothstep(0.45, 0.8, fbm(vWorld * 0.6));
-    base = mix(base, base * vec3(0.86, 0.8, 0.7), smoothstep(2.5, 6.0, vWorld.y - groundAt(vWorld)) * 0.4);
+    float h = vWorld.y - groundAt(vWorld);
+    base *= 1.0 - 0.1 * smoothstep(0.45, 0.8, fbm3(vWorld * 0.6));
+    base = mix(base, base * vec3(0.86, 0.8, 0.7), smoothstep(2.5, 6.0, h) * 0.4);
+    if (abs(N.y) < 0.5) {
+      base = mix(base, base * vec3(0.9, 0.86, 0.78), (1.0 - smoothstep(0.1, 1.1 + blot, h)) * 0.4);
+      // hairline cracks in the plaster, here and there
+      float cc = uv.x * 0.8 + uv.y * 0.3 + blot2 * 2.6;
+      float crack = line(cc, fwUB(vec2(0.8, 0.3), 2.6), 0.2) * smoothstep(0.55, 0.62, blot) * lodF(fuv, 1.5);
+      ink = crack * 0.13;
+    }
+  } else if (k == 11) { // cloth: soft folds; the weave shows close to
+    base *= 0.93 + 0.14 * vnoise(vec3(uv.x * 4.5, uv.y * 1.1, 4.0));
+    float wf = fuv * 60.0;
+    float weave = max(line(uv.x * 60.0, gFu * 60.0, 0.3), line(uv.y * 60.0, gFv * 60.0, 0.3)) * lodF(wf, 1.6);
+    base *= 1.0 - weave * 0.07;
+  } else if (k == 16) { // metal: a dull sheen and a glint where it turns the light to the eye
+    vec3 V = normalize(uCamPos - vWorld);
+    float rl = max(dot(reflect(-uSunDir, N), V), 0.0);
+    sheen = pow(rl, 14.0) * 0.6;
+    base *= 0.9 + 0.2 * blot2;
   } else if (k == 20) { // foliage: dabs of light and dark green, a few ink ticks
-    float d = vnoise(vWorld * 4.0);
+    float d = vnoise(P * 4.0);
     base *= 0.78 + 0.4 * d;
-    float tick = step(0.82, hash13(floor(vWorld * 6.0))) * lod(vWorld.x * 6.0, 1.0);
+    float tick = step(0.82, hash13(floor(P * 6.0))) * lodF(max(gFw.x, max(gFw.y, gFw.z)) * 6.0, 1.0);
     ink = tick * 0.3;
   } else if (k == 21) { // limewash lined out in red as false ashlar
     vec2 pu = uv + vec2(0.0, 0.02);
     float prow = floor(pu.y / 0.5);
-    float pl = max(gridLine(pu.y / 0.5, 0.15), gridLine(pu.x / 1.1 + hash12(vec2(prow, 7.1)) * 3.7, 0.15)) * lod(pu.y / 0.5, 1.0);
+    float pl = max(line(pu.y / 0.5, gFv / 0.5, 0.15), line(pu.x / 1.1 + hash12(vec2(prow, 7.1)) * 3.7, gFu / 1.1, 0.15)) * lodF(gFv / 0.5, 1.0);
     base = mix(base, vec3(0.7, 0.32, 0.24), pl * 0.6);
-    base *= 1.0 - 0.08 * smoothstep(0.45, 0.8, fbm(vWorld * 0.6));
+    base *= 1.0 - 0.08 * smoothstep(0.45, 0.8, fbm3(vWorld * 0.6));
   } else if (k == 22) { // wattle: hazel rods woven round stakes
     float rows = uv.y / 0.06;
     float stake = floor(uv.x / 0.3);
     float over = mod(floor(rows) + stake, 2.0);
-    ink = gridLine(rows, 0.5) * 0.35 * lod(rows, 1.0);
-    ink = max(ink, gridLine(uv.x / 0.3, 0.8) * 0.4 * lod(uv.x / 0.3, 1.0));
+    ink = line(rows, gFv / 0.06, 0.5) * 0.35 * lodF(gFv / 0.06, 1.0);
+    ink = max(ink, line(uv.x / 0.3, gFu / 0.3, 0.8) * 0.4 * lodF(gFu / 0.3, 1.0));
     base *= 0.86 + 0.18 * over;
   } else if (k == 23) { // skep: coiled straw rope
-    float coil = vWorld.y / 0.07;
-    ink = gridLine(coil, 0.6) * 0.4 * lod(coil, 1.0);
-    ink = max(ink, gridLine(uv.x * 8.0 + floor(coil) * 0.5, 0.3) * 0.18 * lod(uv.x * 8.0, 1.0));
+    float coil = P.y / 0.07;
+    ink = line(coil, gFw.y / 0.07, 0.6) * 0.4 * lodF(gFw.y / 0.07, 1.0);
+    ink = max(ink, line(uv.x * 8.0 + floor(coil) * 0.5, gFu * 8.0, 0.3) * 0.18 * lodF(gFu * 8.0, 1.0));
   } else if (k == 24) { // log ends: packed circles of end grain with dark gaps
     vec2 q = uv / 0.15;
     q.x += 0.5 * mod(floor(q.y), 2.0);
     vec2 c = floor(q);
     float rr = 0.38 + 0.1 * hash12(c);
-    float d = length(fract(q) - 0.5 + (vec2(hash12(c + 1.0), hash12(c + 2.0)) - 0.5) * 0.12);
+    vec2 rc = fract(q) - 0.5 + (vec2(hash12(c + 1.0), hash12(c + 2.0)) - 0.5) * 0.12;
+    float d = length(rc);
     float inside = 1.0 - smoothstep(rr - 0.06, rr, d);
     base = mix(base * 0.35, base * vec3(1.25, 1.12, 0.92), inside);
-    ink = max(gridLine(d * 6.0, 0.3) * 0.25 * inside, (1.0 - inside) * 0.15) * lod(q.x, 1.0);
+    ink = max(line(d * 6.0, fwU(rc / max(d, 1e-3) * 40.0), 0.3) * 0.25 * inside, (1.0 - inside) * 0.15) * lodF(gFu / 0.15, 1.0);
   } else if (k == 25) { // cobbles: rounded stones set in earth
     vec2 rb = rubble(uv / 0.16);
-    float fw = max(fwidth(uv.x / 0.16), 1e-4);
+    float fw = max(fuv / 0.16, 1e-4);
     float edge = 1.0 - smoothstep(0.6 * fw, 2.2 * fw + 0.12, rb.x);
+    float see = lodF(fw, 1.0);
     base *= 0.84 + 0.26 * rb.y;
+    // each cobble is domed: lighter on its crown
+    base *= 1.0 + 0.07 * smoothstep(0.15, 0.5, rb.x) * see;
     base = mix(base, base * vec3(0.7, 0.68, 0.62), edge * 0.7);
-    ink = edge * 0.35 * lod(uv.x / 0.16, 1.0);
+    ink = edge * 0.35 * see;
   } else if (k == 26) { // rubble masonry: irregular stones bedded in pale lime mortar
     vec2 q = vec2(uv.x / 0.36, uv.y / 0.25);
     vec2 rb = rubble(q);
-    float fw = max(fwidth(q.x), 1e-4);
-    float joint = (1.0 - smoothstep(0.5 * fw, 1.4 * fw + 0.07, rb.x)) * lod(q.x, 1.2);
+    float fw = max(gFu / 0.36, 1e-4);
+    float see = lodF(fw, 1.2);
+    float joint = (1.0 - smoothstep(0.5 * fw, 1.4 * fw + 0.07, rb.x)) * see;
     base *= 0.86 + 0.24 * rb.y;
+    // field stones of several sorts, some redder, some greyer; each a little rounded in its bed
+    float bed = hash12(vec2(rb.y * 91.0, 4.0));
+    base *= mix(vec3(1.0), bed > 0.5 ? vec3(1.06, 0.98, 0.9) : vec3(0.95, 0.97, 1.01), abs(bed - 0.5) * 1.1);
+    base *= 1.0 + 0.05 * (smoothstep(0.1, 0.45, rb.x) - 0.5) * see;
     base = mix(base, base * vec3(1.08, 1.06, 1.0), joint * 0.6);
     ink = joint * 0.2;
     // the lifts in which the wall was raised, a little under a metre each
-    ink = max(ink, gridLine(uv.y / 0.85 + 0.3, 0.35) * 0.1 * lod(uv.y / 0.85, 1.0));
+    ink = max(ink, line(uv.y / 0.85 + 0.3, gFv / 0.85, 0.35) * 0.1 * lodF(gFv / 0.85, 1.0));
     if (abs(N.y) < 0.5) {
       float h = vWorld.y - groundAt(vWorld);
       float damp = (1.0 - smoothstep(0.0, 1.0 + blot, h)) * step(-0.3, h);
       base = mix(base, base * vec3(0.78, 0.8, 0.7), damp * 0.45);
       float st = vnoise(vec3(uv.x * 3.4, vWorld.y * 0.22, 5.0));
       base *= 1.0 - smoothstep(0.62, 0.85, st) * 0.08;
+      // patches of the old lime render still clinging on, and ochre lichen
+      float render = smoothstep(0.6, 0.68, blot) * smoothstep(0.42, 0.6, blot2);
+      base = mix(base, vec3(0.86, 0.82, 0.7), render * 0.32);
+      base = mix(base, vec3(0.82, 0.72, 0.5), lichen(uv, 2.4, 0.08) * 0.32);
+    } else if (N.y > 0.5) {
+      // wall tops: weathered grey, with a little dry growth in the joints
+      base = mix(base, vec3(0.66, 0.65, 0.5), smoothstep(0.52, 0.72, blot2) * 0.3);
     }
   } else if (k == 18) { // straw
-    ink = gridLine(uv.x * 9.0 + blot2 * 4.0, 0.3) * 0.25 * lod(uv.x * 9.0, 1.0);
+    ink = line(uv.x * 9.0 + blot2 * 4.0, fwUB(vec2(9.0, 0.0), 4.0), 0.3) * 0.25 * lodF(gFu * 9.0, 1.0);
+    base *= 0.92 + 0.16 * blot2;
   } else if (k == 19) { // fur: short strokes
-    ink = gridLine(uv.x * 14.0 + blot2 * 6.0, 0.25) * 0.18 * lod(uv.x * 14.0, 1.0);
+    ink = line(uv.x * 14.0 + blot2 * 6.0, fwUB(vec2(14.0, 0.0), 6.0), 0.25) * 0.18 * lodF(gFu * 14.0, 1.0);
   }
 
   soot(k, vWorld, N, base);
 
   // ---- watercolour light --------------------------------------------------
+  vec3 toCam = uCamPos - vWorld;
+  float camD = length(toCam);
   vec3 col;
   if (unlit || cut) {
     col = cut ? base * mix(0.74, 1.0, uDay) : base;
   } else {
     // two washes: a light one everywhere, a cool shadow wash with ragged edges
     float ndl = dot(N, uSunDir) + (blot - 0.5) * 0.25;
-    float lit = smoothstep(-0.05, 0.2, ndl) * 0.62 + smoothstep(0.45, 0.7, ndl) * 0.18;
+    // faces turned completely away from the sun cannot receive direct sunlight, so skip the shadow-map taps
+    float sun = (ndl > -0.05 || sheen > 0.0) ? sunlit(vWorld, N, ndl, vec2(blot2, blot)) : 0.0;
+    float lit = (smoothstep(-0.05, 0.2, ndl) * 0.62 + smoothstep(0.45, 0.7, ndl) * 0.18) * sun;
     float sky = 0.5 + 0.5 * N.y;
     // grey, low light by default; warm low sun towards dusk; full sun by day
-    vec3 shadowTint = mix(vec3(0.38, 0.42, 0.58), vec3(0.66, 0.68, 0.80), uDay);
+    // cool sky fill from above, subtle warm stone/earth bounce from below
+    vec3 hemi = mix(vec3(1.03, 0.97, 0.89), vec3(0.92, 0.96, 1.05), sky);
+    vec3 shadowTint = mix(vec3(0.38, 0.42, 0.58), vec3(0.66, 0.68, 0.80), uDay) * hemi;
     vec3 sunCol = mix(vec3(0.98, 0.8, 0.62), vec3(1.05, 1.01, 0.95), uDay);
     vec3 shade = mix(shadowTint, sunCol, lit * mix(0.55, 1.0, uDay)) + 0.05 * sky;
     float daylight = mix(0.32, 1.0, uDay);
     float inside = roofed(vWorld);
     daylight *= 1.0 - inside * mix(0.62, 0.22, uDay);
     col = base * shade * daylight;
+    // delicate grazing lift on sunlit forms so figures and round towers separate cleanly
+    vec3 V = toCam / max(camD, 1e-4);
+    float rim = pow(1.0 - abs(dot(N, V)), 3.0) * sun * daylight * (0.04 + 0.05 * uDay);
+    col = mix(col, sunCol * 0.95, rim);
+    // glints: the paper left bare
+    col = mix(col, vec3(1.0, 0.98, 0.93), sheen * sun * daylight);
   }
 
-  // fire glow: warm wash near hearths
+  // fire glow: warm wash near hearths. The table holds only the lights that are lit and within reach of the view.
   vec3 glow = vec3(0.0);
+  int fires = int(uTableInfo.x + 0.5);
   for (int i = 0; i < MAX_FIRES; i++) {
+    if (i >= fires) break;
     vec4 fp = uFirePos[i];
-    if (fp.w <= 0.0) continue;
     vec3 d = fp.xyz - vWorld;
-    // too far to add even one step of colour
     float dd = dot(d, d);
-    if (dd * 0.35 > fp.w * 800.0) continue;
-    float dist = sqrt(dd);
-    float fall = fp.w / (1.0 + dd * 0.35);
-    float facing = unlit ? 1.0 : clamp(dot(N, d / max(dist, 1e-3)) * 0.6 + 0.5, 0.0, 1.0);
-    glow += uFireCol[i].rgb * fall * facing;
+    if (dd > 472.0) continue; // beyond LIGHT_REACH^2: falloff is zero
+    // inverse-square, less a sliver so that it reaches nothing at LIGHT_REACH and the table can leave it out
+    float fall = fp.w * max(1.0 / (1.0 + dd * 0.35) - 0.006, 0.0);
+    float facing = unlit ? 1.0 : clamp(dot(N, d) * inversesqrt(max(dd, 1e-6)) * 0.6 + 0.5, 0.0, 1.0);
+    glow += uFireCol[i].rgb * (fall * facing);
   }
-  // firelight carries the rooms when daylight is low
-  col += base * glow * mix(1.5, 0.8, uDay) + glow * 0.05;
+  // firelight carries the rooms when daylight is low, with a soft rolloff so bright hearths glow rather than clip
+  vec3 softGlow = glow / (1.0 + glow * 0.28);
+  col += base * softGlow * mix(1.55, 0.85, uDay) + softGlow * vec3(0.06, 0.055, 0.04);
 
   // blotchy pigment density
   col *= 0.94 + 0.1 * blot;
@@ -547,9 +833,9 @@ void main() {
 
   if (unlit) col = vCol * (0.9 + 0.2 * blot2) + uEmissive * 0.1;
 
-  // aerial perspective: distant things go paler
-  float camD = length(vWorld - uCamPos);
-  col = mix(col, uPaper, smoothstep(90.0, 320.0, camD) * 0.35);
+  // aerial perspective: distant things soften towards a light sky-tinted paper wash
+  vec3 hazeCol = mix(uPaper, mix(vec3(0.84, 0.80, 0.78), vec3(0.84, 0.89, 0.93), uDay), 0.35);
+  col = mix(col, hazeCol, smoothstep(85.0, 310.0, camD) * 0.38);
 
   // fade back towards the paper when another room is in focus
   float f = vFade;
@@ -591,9 +877,11 @@ export function makeDepthMaterial() {
     glslVersion: THREE.GLSL3,
     vertexShader: vertex,
     fragmentShader: /* glsl */ `
+      ${TABLES_GLSL}
       in float vHide;
+      ${NEAR_GLSL}
       void main() {
-        if (vHide > 0.97) discard;
+        if (vHide > 0.97 || nearGone()) discard;
       }
     `,
     uniforms: surfaceUniforms({

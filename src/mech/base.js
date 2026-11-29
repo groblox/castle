@@ -43,6 +43,7 @@ export class Mechanism {
   /** Mark user interaction (so automatic operators stand back). */
   touched() {
     this.lastUser = this.app.time;
+    this.app.audio.creak();
   }
   get userActive() {
     return this.app.time - this.lastUser < 6;

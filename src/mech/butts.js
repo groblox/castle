@@ -56,6 +56,7 @@ export class Butts extends Mechanism {
     const T = dist / 19;
     this.flying.push({ m, p0: p0.clone(), p1: end, t: 0, T, arc: 0.5 + 0.25 * dist / 12, mine, aim: p1 });
     if (mine) this.score.mine++;
+    this.app.audio.play('twang', { pos: p0.toArray(), gain: mine ? 1 : 0.7 });
   }
 
   click() {
@@ -164,6 +165,7 @@ export class Butts extends Mechanism {
     const p = f.m.position;
     const r = Math.hypot(p.y - fy, p.z - fz);
     const onFace = Math.abs(p.x - fx) < 0.6 && r < 0.62;
+    this.app.audio.play('thud', { pos: p.toArray(), gain: onFace ? 1 : 0.5 });
     if (onFace) {
       this.score.hits++;
       const ring = RINGS.find(([rr]) => r < rr);

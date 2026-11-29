@@ -6,12 +6,12 @@ This is the state of the project and what you need to know to carry it on. Read 
 
 - **Branches:** all work is on `main` and on `claude/compassionate-brahmagupta-u7beyj` (the same commit). Earlier work was on `claude/compassionate-turing-u8pv6k`, which is still the repository's **default branch** on GitHub; switch the default to `main` in the repository settings. No pull request has been opened.
 - **Two castles.** The app opens on the **Castillo de las Aguzaderas** (El Coronil, Seville, c. 1410), a real castle modelled from research. The switch at the top of the room list, or `?castle=aberwen`, shows **Aberwen** (fictional, c. 1290). See *Two castles*.
-- **Build:** `npm run check` passes for both castles. It builds, renders the overview (or the rooms named with `--shots`) headless and reports **no console errors**.
+- **Build:** `npm run build` passes, and both castles load, draw every room and work every mechanism with **no console errors** on Direct3D (Chrome on Windows, RTX 4070 Ti) and under SwiftShader. `npm run check` now runs on Windows as well as Linux; see *Running and verifying* for what it needs.
 - **Scene size:**
   - Aberwen: about 174k static triangles in one mesh (drawn twice: a depth pre-pass, then the full shader), plus figures, animals, mechanisms, birds and banners, plus particle systems. That makes about 340 draw calls in the overview, down from 1,470 before the performance pass.
   - Las Aguzaderas: about 68k static triangles and 35 draw calls.
   - Under SwiftShader a frame can take over 30 s, so `check.mjs` allows 180 s per screenshot.
-- **Performance on real GPUs is still unmeasured.** The only renderer in this environment was SwiftShader (software WebGL); there the performance pass roughly doubled the frame rate (0.8 → 1.5 fps in the overview) and cut CPU time per frame by more than half. Press **F** (or open with `?stats`) for a frame-rate readout on real hardware (see *Performance*).
+- **Performance has now been measured on a real GPU** (Chrome on Windows, Direct3D 11, RTX 4070 Ti, 1440 × 900): 60 fps in every view of both castles; Aberwen's overview costs about 3.7 ms of CPU a frame and under 2 ms of GPU. Before the November pass the page drew **nothing at all** on Direct3D: the surface shader took 14 s to compile and then failed (see *Direct3D*). Press **F** (or open with `?stats`) for a readout (see *Performance*).
 - **Content:**
   - Aberwen: 18 rooms the camera can fly to, 7 working mechanisms, and 129 animated people and animals (birds not counted). 36 sources and 73 statements marked as conjecture, all listed in `SOURCES.md`.
   - Las Aguzaderas: 9 places to fly to, 1 working mechanism (the signal turret), 7 people and 7 animals (a horse, a dog and five cattle). 15 sources and 26 statements marked as conjecture, listed in `SOURCES-AGUZADERAS.md`; the research behind them is in `docs/research/aguzaderas.md`.
@@ -31,6 +31,8 @@ This is the state of the project and what you need to know to carry it on. Read 
 | `d1310dc` | Two castles: the app takes a site from `?castle=`; Aberwen's particulars gathered into `src/castle/site.js` |
 | `b5fe203` | The Castillo de las Aguzaderas (c. 1410), built from research in `src/aguzaderas/` |
 | `4d07f1d` | Las Aguzaderas opens first; the switch leads to Aberwen (`?castle=aberwen`) |
+| (not committed; the folder is not a git repository at present) | October: music and a first sound bed (`audio.js`, `scripts/makemusic.mjs`), touch controls and the small-screen layout, the near-camera dissolve |
+| (not committed) | November: the Direct3D fix and one shader program for everything, noise from a texture, cast shadows, contact shadows, clouds, richer surfaces, culled lights, figures worked out less often when small or out of view, the sound engine rewritten, the tour, sound controls, loading and error screens, recovery from a lost context |
 
 ## Running and verifying
 
@@ -41,10 +43,15 @@ npm run check                           # build + headless render + screenshots;
 npm run check -- --shots keep,gate      # room ids from src/aguzaderas/rooms.js (Las Aguzaderas opens first)
 npm run check -- --query "?castle=aberwen" --shots kitchen,hall   # Aberwen; room ids from src/castle/rooms.js
 npm run check -- --no-build --out DIR   # reuse dist/; screenshots go to DIR (default .shots/, gitignored)
+npm run check -- --gpu                  # draw with the machine's own graphics, not SwiftShader (on Windows: Direct3D)
+npm run check -- --chrome PATH          # use the Chromium at PATH
 npm run sources                         # regenerate SOURCES.md and SOURCES-AGUZADERAS.md; run it after editing notes or sources
 ```
 
 ### `scripts/check.mjs` details
+
+- **Browser:** it looks for Playwright's own Chromium (`npx playwright-core install chromium`, once), then for an installed Chrome or Edge. The installed browser is a fallback only: `playwright-core` is pinned at 1.56, and a much newer Chrome drops the connection a few seconds in ("Target page, context or browser has been closed"). That is what happens on the Windows machine this was last worked on (Chrome 157): the page loads, the scene line prints with no console errors, then the connection goes. Installing Playwright's Chromium, or bringing `playwright-core` up to date, cures it.
+- **`--gpu`** matters on Windows: SwiftShader accepted the shader that Direct3D could not compile, so a check under SwiftShader alone did not catch a page that drew nothing (see *Direct3D*). The scene line prints the renderer in use, the number of programs and the load times, and the check fails if the context was lost.
 
 - **Shots:**
   - `--shots` takes room ids, `overview`, or `js:<code>` (JavaScript run in the page before the screenshot).
@@ -84,7 +91,9 @@ Aberwen's descriptor is `src/castle/site.js`; its modules are unchanged otherwis
 
 ```
 src/
-  main.js, app.js      App: renderer, loop, hover/click picking, room focus and fades, daylight slider
+  main.js, app.js      App: renderer, loop, hover/click picking, room focus and fades, daylight slider, the tour;
+                       main.js shows a message if WebGL 2 cannot be had
+  audio.js             all sound, synthesised (see Sound); music/ holds the three scores (scripts/makemusic.mjs writes them)
   site.js, sites.js    which castle is on show (see Two castles)
   world.js             builds a site's static geometry into ONE mesh, then its effects and its cast
   geom/
@@ -109,10 +118,12 @@ src/
     terrain.js         groundY(x, z): ground height matching the terrain solids
     ambient.js         fires, smoke, steam, light slots and glow halos
   render/
-    material.js        THE surface shader (colour + normal/fade + label MRT), shared uniforms
-    post.js            ink edges, wash, granulation, paper, sky, vignette
+    material.js        THE surface shader (colour + normal/fade + label MRT), shared uniforms, the noise texture
+    shadow.js          the sun's shadow map: one depth pass over the static mesh, drawn when the page opens
+    blobs.js           a soft patch of shade under each person and beast (one instanced mesh)
+    post.js            ink edges, wash, granulation, paper, sky and clouds, vignette
     fx.js              particle systems: smoke, steam, flame, spark, glow (additive)
-    pipeline.js        MRT target, post pass, async/sync picking
+    pipeline.js        MRT target, post pass, async/sync picking; compiles every program before the first frame
     paper.js           procedural paper texture
   people/
     figure.js          articulated human figure, specs, named poses, pose blending, head turns (lookAt)
@@ -127,6 +138,7 @@ src/
     banners.js         cloth banners, rippled in the vertex shader (BANNER in material.js)
     propsCarried.js    hand-held props attached to figure slots
     parts.js           helpers for small animated meshes; rig() merges a figure's parts into one mesh
+    lod.js             how often each figure is worked out: every frame, every second, or every fourth (see Performance)
   mech/                Mechanism base + windlass, spit, oven, hoist, tap, alarm (bell + portcullises), butts (archery); index.js registers them
   data/activities.js   the live "Now: …" line for a followed person, from the pose of their current step
   data/                glossary (hover terms), labels (ids), notes (panel text), sources
@@ -144,9 +156,10 @@ src/
 - **Fade groups** (`G` in each castle's `rooms.js`) let a room fade the rest of the castle and hide occluders. `GROUP_COUNT` is 32 for both castles. Aberwen uses ids 0–28; its west and east inner curtains have their own groups (`curtainW`, `curtainE`) so the tower views can hide them. Las Aguzaderas uses 0–13 and 18 (people).
 - **Labels** are 16-bit ids written to a picking target. `lab(key, room, mech)` registers a label and **throws if `key` is not in `GLOSSARY`**, so add the glossary entry first. A label with a room flies there on click; one with a mech operates it.
 - **Surface kinds** choose the pattern in `material.js`: coursed masonry, rubble masonry (`K.RUBBLE`, Las Aguzaderas' mampostería), slates, boards, flags, cobbles, wattle, painted false-ashlar, log ends, foliage, straw, fur and so on. `post.js` `isCut()` lists the kinds that get the heavy section outline.
+- **Shadows.** `shadow.js` draws the static mesh once from the sun into a 4096² depth map (2048² on touch devices) fitted round the rooms, and `sunlit()` in the surface shader asks it whether each sunlit point is shaded. The removed half of the castle casts nothing, so the sun falls in through the cut. Figures are not in the map (it is drawn once); `blobs.js` puts a soft patch under each instead. Shadows weaken as `uDay` falls. If the plan grows beyond the rooms' boxes, the map's fit follows the `ROOMS` list.
 - **Lighting** comes from shared uniforms in `material.js` (the light and fade arrays live in a uniform buffer, `Tables`; see *Performance*):
   - `uDay` is 0 for dusk and 1 for bright day. Each castle sets its default (`site.day`): 0.25 for Aberwen's grey autumn morning, 0.6 for Las Aguzaderas' spring morning.
-  - `uFirePos`/`uFireCol` hold **32 light slots** (`MAX_FIRES`).
+  - `uFirePos`/`uFireCol` hold **32 light slots** (`MAX_FIRES`). Each frame `uploadTables()` sends only the lights that are lit and within `LIGHT_REACH` (21.7 m) of the view frustum, packed to the front, with the count in `uTableInfo.x`; a light's falloff is windowed to reach exactly zero at that distance.
   - `uGlowAmt` scales the additive halos.
 
   `Effects.update()` flickers the lights and switches dusk-only systems (the gate cressets) on as `uDay` falls.
@@ -167,7 +180,7 @@ These recipes are written for Aberwen (`src/castle/`, `src/data/`, `src/people/`
 
 **Add a surface kind.**
 1. Add it to `K` in `kinds.js` and to `CAP_OF`. A cap kind equal to the kind itself keeps the solid's own colour when cut.
-2. Add its pattern branch to the kind chain in `material.js`.
+2. Add its pattern branch to the kind chain in `material.js`. **Take no derivative in it** (`fwidth`, `dFdx`, `texture()` without a level): use `line()`, `lodF()` and the footprint helpers, as the other kinds do (see *Direct3D*).
 3. If it is a section kind, add it to `isCut()` in `post.js` and to the `cut` test and depth bias in `material.js`.
 
 **Add a person or animal.**
@@ -229,20 +242,51 @@ These recipes are written for Aberwen (`src/castle/`, `src/data/`, `src/people/`
 
 Press **F** in the app (or open it with `?stats`) for a readout: frames per second, the worst frame in the last half second, CPU time per frame in the main loop, draw calls and triangles of the scene pass, and the render size and scale. `npm run check` prints the scene pass's draw calls and triangles too.
 
+Measured in November 2026 (Chrome, Direct3D 11, RTX 4070 Ti, 1440 × 900, Aberwen's overview): about 3.7 ms of CPU a frame in the app's loop (4.9 before the figures were worked out less often), about half of it three.js submitting some 310 draw calls; the scene pass costs about 0.7 ms a megapixel on the GPU and the post pass about 0.1. So on a strong GPU the frame is bound by the processor, not the card; a weaker card will feel the scene pass first. Las Aguzaderas costs 0.6 ms of CPU.
+
 What is in place:
 
 - **Merged figures** (`rig()` in `parts.js`). Each person or animal is one mesh, not a dozen. Every vertex carries the index of its body part (`part`), and the vertex shader moves it by that part's matrix (`uParts`, `RIGID_PARTS` in `material.js`). The original part meshes stay in the tree as stand-ins, with their layers disabled so they draw nothing; their matrices drive the merged mesh, so poses, joints and `hold()` work as before, and hiding a stand-in hides its part. `rig()` runs in `cast.js` `add()` and for the doves and birds. Run it **before** holding props: props stay separate meshes. Merged meshes are frustum-culled with a bounding sphere padded for posing.
 - **Depth pre-pass** for the static mesh (`makeDepthMaterial`, `renderOrder = -1` in `world.js`). The full surface shader then runs with depth writes off, so it shades only the nearest surface at each pixel. The vertex shader declares `invariant gl_Position` so both passes produce the same depths; anything that changes the static mesh's vertex positions must change them in both.
 - **A uniform buffer for the tables.** `uFirePos`, `uFireCol` and `uFade` are in the `Tables` uniform block, uploaded in one call per frame by `uploadTables()` before the scene pass. As plain uniform arrays three.js re-uploaded them at every change of material, which in SwiftShader cost about 9 ms a frame. Every element is a `vec4` (so `uFireCol` has a spare `w` and `uFade` packs four groups to an element); set fades with `setFades()`. The buffer sits at uniform binding point 0, where every block starts out, so three.js's own `UniformsGroup` must not be used alongside it.
 - **Banners in the vertex shader.** The cloth's positions hold (u, v); `bannerAt()` in `material.js` makes the ripple and the normals. The CPU only works out the gust.
-- **Shader trims.** The finer pigment noise (`blot2`) is computed only for the surface kinds that use it, and the light loop skips lights too far away to add a visible amount.
+- **Noise from a texture.** `vnoise()` reads a 64³ texture of random values (one filtered lookup) where it used to hash the eight corners of a cell; the washes use four octaves of it twice on every pixel.
+- **Lights culled on the CPU** (see *Lighting*): indoors the shader's light loop is a handful of turns, not thirty-two.
+- **One program for every surface.** Static mesh, merged figures and banners used to be three variants of the surface shader (`RIGID_PARTS`, `BANNER` defines); they are now one, switched by the `uRig` and `uBanner` uniforms, which every material must state. Banner cloth is built with both faces so it needs no two-sided material (which three.js would compile as another program). This is for the first visit: see *Direct3D*.
+- **Figures worked out as often as they deserve** (`people/lod.js`). An actor's routine and pose run every frame only while it is 30 pixels tall or more, or being followed or greeted; every second frame when smaller; every fourth when its mesh was not drawn at all. On a frame it sits out, its joints' matrices are left alone (`still()` overrides `updateMatrixWorld` on the figure's root) and its merged mesh keeps the pose it was last drawn in. `crowd()` runs every other frame.
+- **Programs compiled before the first frame** (`Pipeline.compile()`): the scene's, the post pass and the shadow pass.
 
 Still to try, in rough order of likely gain:
 
-- skip posing actors whose merged mesh was culled last frame (posing and the crowd are most of the remaining CPU time);
-- cull lights per room on the CPU, so the light loop is shorter indoors;
-- a cheaper post pass at high pixel ratios (it takes about 40 texture reads per pixel);
-- instance the hens, sheep and birds (now one draw call each, so the gain is small).
+- fewer draw calls: three.js spends 5 to 9 µs on each, and each figure is one. Drawing all the figures as instances of one mesh, with their part matrices in a texture, would take most of what is left;
+- per-frame uniforms (time, camera, focus box, shadow matrix) moved into the `Tables` buffer, so they are not checked again for every material;
+- the birds and doves (not actors) through `lod.js` too.
+
+## Direct3D (every browser on Windows)
+
+Chrome, Edge and Firefox on Windows turn WebGL shaders into HLSL and compile them with Direct3D's compiler. Three things about it shaped `material.js` and `post.js`, and anyone editing them needs to know:
+
+1. **No derivative inside a branch.** `fwidth`, `dFdx`, `dFdy` and `texture()` without an explicit level all need screen-space derivatives, and Direct3D cannot take one inside `if`. Given one, its compiler flattens the branch: on the surface shader, with a pattern per surface kind each asking for `fwidth`, that meant every pattern for every pixel, 14 s of compiling, and then "HLSL compiler had an unexpected failure" (out of memory), a lost context and a blank canvas. SwiftShader, Metal and GL accept such a shader, which is why it was not caught.
+   - All derivatives are taken once at the top of `main()` (`gUx`, `gUy`, `gWx`, `gWy`, `gB`, `gB2`) and patterns work out their own footprints from them by the chain rule: `fwU(a)` for `dot(a, uv)`, `fwW(a)` for a direction in space, `fwUB`/`fwWB` when the line is bent by the wash noise `blot2`. `line(c, footprint, width)` and `lodF(footprint, px)` replace the old `gridLine()` and `lod()`.
+   - A line bent by noise must be bent by `blot` or `blot2` (whose derivatives are taken at the top), not by a fresh `fbm()` call, or its width cannot be known.
+   - Every texture lookup is `textureLod(..., 0.0)`.
+2. **A program is compiled again at its first draw into the three-target framebuffer.** At link time Direct3D compiles the pixel shader for one colour output; the first draw with three outputs compiles it again, on the spot, about 1.5 s for the surface shader. Nothing can be done from the page about that, and `compileAsync` cannot wait for it. So the number of programs using the surface shader is what the first visit costs: it is one (see *Performance*). Do not add a `#define` variant or a two-sided material without need.
+3. **The browser keeps the compiled programs**, so only the first visit (or the first after the shader changes) pays: about 4 s for Las Aguzaderas and 5 s for Aberwen on the machine above (measured in a browser with an empty profile), against about 1 s afterwards. The loading screen says so if it takes more than a second.
+
+`npm run check -- --gpu` on a Windows machine exercises all this.
+
+## Sound
+
+`audio.js`, all synthesised with WebAudio; nothing is sampled. `Synth` holds every voice and works on any `AudioContext`, so voices can be rendered with an `OfflineAudioContext` and measured (that is how they were balanced: see `BALANCE`). `Audio` runs it for the app.
+
+- **Music:** the three MIDI scores in `src/music/`, played in turn: a Karplus-Strong plucked lute, two recorders (a periodic wave with a breath of noise), a drone of two detuned reeds, and a tabor with jingles, through a generated reverb.
+- **The place:** wind that rises as the view draws back, fire that roars and crackles near a lit light slot, water at the points in `site.sounds.water`, birds from `site.sounds.birds` by day, crickets at dusk where `site.sounds.crickets` is set, an owl now and then.
+- **The household:** `CALLS` gives each beast (by glossary key) a voice and a rate; `WORK` ties a sound to a pose's own rhythm (`chop`, `saw`, `scrub`, `rake`, `milk`, `knead`), using the same rate constants as `figure.js`: **change one and change the other**. The smith's `chop` is an anvil, a mason's a chisel, anyone else's a knife on a board.
+- **Where things are heard from:** `_at()` gives loudness and left-right place. Loudness falls with distance from the camera's *target*, over a radius that widens as the view draws back.
+- **Mechanisms** call `app.audio.play(name, { pos, gain })`: the bell, the portcullises' chains and landing, the well's splash, the tap, the bows and the butt, the signal fire. `play()` does nothing until sound has started, so it is safe anywhere.
+- **Controls:** Sound on/off (**M**), Music on/off (**N**) and a volume slider, kept in `localStorage` under `castle.sound`. The context starts on the first click or key press and is suspended while the tab is hidden.
+
+I could not listen to it where this was written: every voice was rendered offline and checked for level (none silent, none clipping) and the running page was checked for errors, but the timbres have been heard by nobody yet. Expect to adjust `BALANCE` and the bus gains by ear.
 
 ## Gotchas
 
@@ -256,14 +300,20 @@ Still to try, in rough order of likely gain:
 - **Mechanism parts use `G.people` from Aberwen's `rooms.js`** (`mech/base.js`), so every castle keeps people in fade group 18.
 - **`obox` rotates about y only.** For tilted boxes use `beam` or `loft`.
 - **Stale builds.** `--no-build` reuses `dist/`; rebuild after any source change.
+- **The picture is drawn off-centre.** On a wide window the camera has a view offset of half the room list's width (`App._lens`), so the castle sits in the middle of what the list leaves. Anything that turns a screen point into a ray or back must go through the camera's projection matrix (as `project()` does), not assume the middle of the canvas is the middle of the view; `controls.shiftX` carries the offset for zooming to the cursor.
+- **Uniforms belong to the program, and all surfaces share one.** A material that does not state a uniform keeps whatever the last material drawn set (this is why `uRig` and `uBanner` are in every material).
+- **A lost context.** `App` handles `webglcontextlost`/`restored`: the tables' buffer is made again (`resetTables`) and the shadow map redrawn (`shadow.invalidate()`). Anything else that keeps a raw GL object must do the same.
 - **Picking reads the label target.** Particles write alpha 0 to it, so smoke and glows never block hover.
 - **Scene randomness is seeded.** `nature.js` `rng` and `life.js` `rngOf` make the scene identical on every load. The `Math.random()` in `fx.js` only scatters particles.
 - **Glow particles are additive** (`kind: 'glow'`, custom blending), so they brighten the colour target, never darken it, and add no ink.
 
 ## Known issues and limitations
 
-1. **Frame rate on real GPUs is still unknown.** See *Performance* for what has been done and what is left. The remaining likely costs are the per-fragment work in `material.js` (fbm noise, Voronoi rubble and cobbles, the light loop) and the full-screen post pass. `App._adapt` drops render resolution to 60% when frames are slow.
-2. **Touch and mobile layout have not been tested.** Controls are mouse and keyboard; the side panels are fixed-width.
+1. **Frame rate is known on one strong desktop GPU only** (see *Performance*). Integrated graphics and phones are unmeasured; the scene pass's fill cost is what they will feel. `App._adapt` drops render resolution to 60% when frames are slow.
+2. **Touch and the small-screen layout have been tried only in a desktop browser at phone size**, not on a phone. One finger orbits, two pinch and pan; the room list is a drawer and the notes a sheet along the bottom.
+2a. **The first visit on Windows takes 3 to 4 seconds longer** than later ones while Direct3D compiles the shaders (see *Direct3D*).
+2b. **The sound has not been listened to** (see *Sound*).
+2c. **Figures cast no shadow of their own shape**, only a soft patch (see *Shadows*); the cast shadows keep falling from a wall or roof that a room view has faded out.
 3. **Some sources are weaker than others.** The details are in `SOURCES.md`.
    - **Falconry:** the Oggins book was confirmed from a catalogue record only.
    - **Embrasure shutters:** no evidence was found at the Welsh castles, so they are marked conjecture.
@@ -287,8 +337,8 @@ Still to try, in rough order of likely gain:
 
 - A day cycle driven by `uDay`, with the household's routines changing with it (supper by candlelight, gates shut at dusk).
 - The southern half as an optional ghost, or a second cut through the chapel and the southern ranges.
-- Sound: crackling fires, the spit, hens, wind on the wall-walk.
-- A guided tour mode that flies room to room with the notes.
+- Sound: the spit's sizzle, the minstrel's fiddle heard in the king's chamber, footsteps for more than the person followed.
+- The tour (now in: **Take the tour**, or **T**) could dwell on a mechanism and work it.
 - Performance: the items under *Still to try* in *Performance*.
 - Las Aguzaderas: replace the estimated heights and thicknesses from Molina Rozalem's or Mora-Figueroa's drawings; give the gate alternative (north side, with portcullis) as a toggle; more of the frontier day (a mounted patrol, herds driven inside when the signal is lit).
 

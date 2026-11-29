@@ -6,6 +6,7 @@ import { lab } from '../data/labels.js';
 import { G } from './rooms.js';
 import { S } from './spots.js';
 import { SERV, HALL, GH } from './layout.js';
+import { curtainBreak } from './shell.js';
 
 // The lived-in layer of the interiors: painted walls and hangings, rushes
 // on the floors, candles, the hall's plate, the chamber's bed curtains and
@@ -239,11 +240,12 @@ function chamber(b) {
   const f = SERV.floor2 + 0.3;
   b.with(IN(g, 'chamber', 'paintedWall'), () => {
     paint(b, 'x', SERV.z0, 1, SERV.x0, HALL.x1, f, SERV.eaveY - 0.2);
-    paint(b, 'z', SERV.x0, 1, SERV.z0, SERV.z1, f, SERV.eaveY - 0.2);
+    // the west wall is the curtain, broken back towards the tower: its paint goes with it
+    b.with({ addPlanes: curtainBreak().planes }, () => paint(b, 'z', SERV.x0, 1, SERV.z0, SERV.z1, f, SERV.eaveY - 0.2));
     paint(b, 'z', HALL.x1, -1, SERV.z0, SERV.z1, f, SERV.eaveY - 0.2);
   });
   b.with(IN(g, 'chamber', 'chamber'), () => {
-    testerBed(b, -24.8, -22.5, -20.95, -18.5, f, 0x7a3428, SERV.eaveY - 0.3);
+    testerBed(b, -24.8, -22.5, SERV.z0 + 0.05, SERV.z0 + 2.5, f, 0x7a3428, SERV.eaveY - 0.3);
     // a garderobe door in the corner, to a latrine in the wall thickness
     b.with({ kind: K.TIMBER, color: 0x5e4a34 }, () => b.box(-14.4, f, SERV.z0 + 0.015, -13.6, f + 1.95, SERV.z0 + 0.06));
     b.with({ kind: K.METAL, color: P.iron }, () => {
@@ -251,18 +253,19 @@ function chamber(b) {
       b.box(-13.75, f + 0.95, SERV.z0 + 0.06, -13.68, f + 1.05, SERV.z0 + 0.1);
     });
     // chamber pot under the bed's foot
-    b.with({ kind: K.PLAIN, color: 0x9aa060 }, () => lathe(b, v3(-22.25, f, -19.3), 'y', [[0.1, 0], [0.13, 0.12], [0.1, 0.18], [0.12, 0.2]], 10));
+    b.with({ kind: K.PLAIN, color: 0x9aa060 }, () => lathe(b, v3(-22.25, f, SERV.z0 + 2.2), 'y', [[0.1, 0], [0.13, 0.12], [0.1, 0.18], [0.12, 0.2]], 10));
     // rush matting on the boards
-    b.with({ kind: K.WATTLE, color: 0xc8b47a }, () => b.box(-21.8, f, -18.0, -15.8, f + 0.012, -12.2));
-    // pole for clothes, with a cloak and a gown over it
-    b.with({ kind: K.TIMBER, color: P.timberDark }, () => b.box(SERV.x0 + 0.1, f + 1.75, -16.4, SERV.x0 + 0.18, f + 1.83, -13.2));
-    b.with({ kind: K.CLOTH, color: 0x55683a }, () => b.box(SERV.x0 + 0.08, f + 0.55, -16.1, SERV.x0 + 0.22, f + 1.82, -15.0));
-    b.with({ kind: K.CLOTH, color: 0x8a3a2a }, () => b.box(SERV.x0 + 0.08, f + 0.8, -14.6, SERV.x0 + 0.24, f + 1.82, -13.6));
-    // standing candlestick
+    b.with({ kind: K.WATTLE, color: 0xc8b47a }, () => b.box(-21.8, f, -17.2, -15.8, f + 0.012, -12.2));
+    // pole for clothes on the east wall, with a cloak and a gown over it
+    const xe = HALL.x1;
+    b.with({ kind: K.TIMBER, color: P.timberDark }, () => b.box(xe - 0.18, f + 1.75, -16.4, xe - 0.1, f + 1.83, -13.2));
+    b.with({ kind: K.CLOTH, color: 0x55683a }, () => b.box(xe - 0.22, f + 0.55, -16.1, xe - 0.08, f + 1.82, -15.0));
+    b.with({ kind: K.CLOTH, color: 0x8a3a2a }, () => b.box(xe - 0.24, f + 0.8, -14.6, xe - 0.08, f + 1.82, -13.6));
+    // standing candlestick by the bed's head
     b.with({ kind: K.METAL, color: P.iron }, () => {
-      lathe(b, v3(-22.1, f, -17.9), 'y', [[0.2, 0], [0.03, 0.05], [0.025, 1.3], [0.08, 1.32]], 8);
+      lathe(b, v3(-22.1, f, SERV.z0 + 0.4), 'y', [[0.2, 0], [0.03, 0.05], [0.025, 1.3], [0.08, 1.32]], 8);
     });
-    pricket(b, -22.1, f + 1.32, -17.9, 0.02);
+    pricket(b, -22.1, f + 1.32, SERV.z0 + 0.4, 0.02);
   });
   // the lord's hawk on its perch
   b.with(IN(g, 'chamber', 'hawk'), () => {
@@ -321,7 +324,7 @@ function chamber(b) {
     jug(b, x + 0.05, f, z + 0.4, 1.0, 0xb08a50);
     b.with({ kind: K.CLOTH, color: 0xf3eee2 }, () => b.box(HALL.x1 - 0.05, f + 0.9, z - 0.25, HALL.x1 - 0.02, f + 1.5, z + 0.2));
   });
-  rushes(b, SERV.x0 + 0.4, HALL.x1 - 0.4, SERV.z0 + 2.6, SERV.z1 - 0.4, f, 10, 21, (x, z) => x > -21.9 && x < -15.7 && z > -18.1 && z < -12.1);
+  rushes(b, SERV.x0 + 0.4, HALL.x1 - 0.4, SERV.z0 + 2.6, SERV.z1 - 0.4, f, 10, 21, (x, z) => x > -21.9 && x < -15.7 && z > -17.3 && z < -12.1);
 }
 
 // ---------------------------------------------------------------------------
@@ -560,7 +563,7 @@ function granary(b) {
     });
     b.with({ kind: K.STRAW, color: 0x9a8050 }, () => lathe(b, v3(19.57, f, -13.4), v3(0.04, 1, 0.08), [[0.1, 0], [0.04, 0.32]], 6));
     // a riddle (sieve) on the wall
-    b.with({ kind: K.WATTLE, color: 0xb09a6a }, () => lathe(b, v3(22.5, 1.6, -21.0), 'z', [[0.28, 0], [0.28, 0.08]], 14));
+    b.with({ kind: K.WATTLE, color: 0xb09a6a }, () => lathe(b, v3(21.3, 1.6, -21.0), 'z', [[0.28, 0], [0.28, 0.08]], 14));
   });
 }
 
@@ -569,12 +572,13 @@ function buttery(b) {
   const f = S.buttery.floor;
   b.with(IN(g, 'buttery', 'buttery'), () => {
     // leather bottles and a funnel on a peg rail over the wine pipe
-    b.with({ kind: K.TIMBER, color: P.timberDark }, () => b.box(-22.8, f + 1.9, -20.98, -20.6, f + 1.98, -20.9));
+    const zw = SERV.z0; // the end wall
+    b.with({ kind: K.TIMBER, color: P.timberDark }, () => b.box(-22.8, f + 1.9, zw + 0.02, -20.6, f + 1.98, zw + 0.1));
     for (let i = 0; i < 3; i++) {
       const x = -22.4 + i * 0.6;
-      b.with({ kind: K.CLOTH, color: 0x4e3424 }, () => lathe(b, v3(x, f + 1.25, -20.82), 'y', [[0.1, 0], [0.14, 0.15], [0.12, 0.38], [0.04, 0.48], [0.05, 0.6]], 10));
+      b.with({ kind: K.CLOTH, color: 0x4e3424 }, () => lathe(b, v3(x, f + 1.25, zw + 0.18), 'y', [[0.1, 0], [0.14, 0.15], [0.12, 0.38], [0.04, 0.48], [0.05, 0.6]], 10));
     }
-    b.with({ kind: K.METAL, color: 0x8a8070 }, () => lathe(b, v3(-20.7, f + 1.62, -20.82), 'y', [[0.015, 0], [0.015, 0.1], [0.12, 0.25]], 10));
+    b.with({ kind: K.METAL, color: 0x8a8070 }, () => lathe(b, v3(-20.7, f + 1.62, zw + 0.18), 'y', [[0.015, 0], [0.015, 0.1], [0.12, 0.25]], 10));
     // a tub of cups soaking, and a spare tap
     tub(b, -24.5, f, -11.0, 0.25, 0.32, { liquid: P.water });
     b.with({ kind: K.TIMBER, color: P.oak }, () => obox(b, -21.0, f + 0.82, -12.95, 0.06, 0.06, 0.25, 0.4));

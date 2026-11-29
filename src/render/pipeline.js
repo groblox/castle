@@ -3,14 +3,25 @@ import { makePostMaterial } from './post.js';
 import { makePaperTexture } from './paper.js';
 import { uploadTables } from './material.js';
 
+const _pv = new THREE.Matrix4();
+const _inv = new THREE.Matrix4();
+const _frustum = new THREE.Frustum();
+const _euler = new THREE.Euler();
+const CLEAR_NORMAL = new Float32Array([0.5, 0.5, 1, 0]);
+const CLEAR_LABEL = new Float32Array([0, 0, 0, 0]);
+const _clearColor = new Float32Array(4);
+
 // Scene -> MRT (colour, normal+fade, label) -> post pass (ink & wash) -> screen.
 export class Pipeline {
   constructor(renderer, scene, camera) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
-    this.scale = 1;
+    // phones have the most pixels and the least fill rate: render fewer of them to begin with
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    this.touch = touch;
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, touch ? 1.25 : 1.5);
+    this.scale = touch ? 0.8 : 1;
 
     const depth = new THREE.DepthTexture(1, 1);
     depth.type = THREE.UnsignedIntType;
@@ -40,6 +51,18 @@ export class Pipeline {
     this.resize();
   }
 
+  /**
+   * Compile every program the first frame needs: the scene's, and the post
+   * pass and shadow pass too, which are not in the scene. Where the browser
+   * can, this happens off the main thread and the page stays live meanwhile.
+   */
+  compile() {
+    const r = this.renderer;
+    const jobs = [r.compileAsync(this.scene, this.camera), r.compileAsync(this.postScene, this.postCam)];
+    if (this.shadow) jobs.push(r.compileAsync(this.shadow.scene, this.shadow.camera));
+    return Promise.all(jobs);
+  }
+
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -61,8 +84,19 @@ export class Pipeline {
     this.post.uniforms.uTime.value = time;
     this.post.uniforms.uNear.value = this.camera.near;
     this.post.uniforms.uFar.value = this.camera.far;
-    // the light and fade tables, before the pass begins
-    uploadTables(r.getContext());
+    // the sky turns with the view: the clouds slide across as the camera goes round, and down as it tilts up
+    _euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+    this.post.uniforms.uSky.value.set(-_euler.y * 0.45, _euler.x * 0.3);
+    // the sun's shadow map: once, the first time round
+    if (this.shadow) {
+      if (this.shadow.dirty) this.shadow.render(r);
+      this.shadow.setDay(this.post.uniforms.uDay.value);
+    }
+    // the light and fade tables, before the pass begins: only the lights that can reach something in view
+    this.camera.updateMatrixWorld();
+    _pv.multiplyMatrices(this.camera.projectionMatrix, _inv.copy(this.camera.matrixWorld).invert());
+    _frustum.setFromProjectionMatrix(_pv);
+    this.lights = uploadTables(r.getContext(), _frustum);
     r.setRenderTarget(this.target);
     // clear each attachment separately: colour to the paper, normals to
     // "facing the viewer, not faded", labels to "nothing"
@@ -70,9 +104,10 @@ export class Pipeline {
     r.state.buffers.color.setMask(true);
     r.state.buffers.depth.setMask(true);
     const pc = this.post.uniforms.uPaperCol.value;
-    gl.clearBufferfv(gl.COLOR, 0, [pc.r, pc.g, pc.b, 1]);
-    gl.clearBufferfv(gl.COLOR, 1, [0.5, 0.5, 1, 0]);
-    gl.clearBufferfv(gl.COLOR, 2, [0, 0, 0, 0]);
+    _clearColor.set([pc.r, pc.g, pc.b, 1]);
+    gl.clearBufferfv(gl.COLOR, 0, _clearColor);
+    gl.clearBufferfv(gl.COLOR, 1, CLEAR_NORMAL);
+    gl.clearBufferfv(gl.COLOR, 2, CLEAR_LABEL);
     r.clearDepth();
     r.render(this.scene, this.camera);
     // the scene pass's own counts, before the post pass resets them

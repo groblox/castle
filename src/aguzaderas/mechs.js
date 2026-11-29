@@ -40,6 +40,7 @@ class Signal extends Mechanism {
     this.touched();
     this.lit = !this.lit;
     this.litAt = this.app.time;
+    if (this.lit) this.app.audio.play('ignite', { pos: SIGNAL, gain: 1.2 });
     if (this.lit) this.toast(this.night ? 'The beacon is lit: a fire by night, to be seen from the next tower.' : 'Green brushwood on the fire: a column of smoke by day.');
     this.bump();
   }

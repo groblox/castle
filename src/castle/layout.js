@@ -39,6 +39,11 @@ export const TOWER_IN = 4.2; // inner radius
 export const TOWER_CUT = IW.z0;
 export const TOWER_FLOORS = [0, 4.4, 8.6, 12.8]; // tops of the floors
 export const TOWER_CEIL = 18.0; // underside of the roof
+// Where the west and east inner curtains run into the cut-open towers they are broken back on a slant, as in a
+// cutaway drawing: the drum south of the cut stands y0 high, the curtain meets its outer face at that height, and
+// the section climbs to the top of the parapet `len` metres further south. (Uncut, the curtain would stand across
+// the open face of the tower.)
+export const CURTAIN_BREAK = { y0: 1.0, len: 10.5 };
 // stair turrets on the roofs (angle round the tower, radians), both on the kept side
 export const TURRET_A = { nw: -Math.PI * 0.62, ne: -Math.PI * 0.38 };
 
@@ -74,10 +79,13 @@ export const HALL = {
   eaveY: 8.5,
   ridgeY: 14,
 };
+// The services stop short of the north-west tower, whose drum reaches z ≈ -18.4 at the curtain's inner face:
+// their own end wall runs from zN to z0, leaving a narrow open space against the north curtain.
 export const SERV = {
   x0: -25,
   x1: -13,
-  z0: -21,
+  zN: -18.4, // north face of the end wall
+  z0: -17.6, // inner face of the end wall
   z1: -10.2,
   part0: -19.6,
   part1: -18.8,

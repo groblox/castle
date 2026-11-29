@@ -141,6 +141,8 @@ npm run preview  # serve the production build
 | **Learn** | Hover anything for its name and a one-line gloss. Click a room, mechanism or person for notes and sources. |
 | **Meet people** | Click a person to greet them; use **Follow** in the panel to keep the camera on them. **Esc** stops. |
 | **Light** | Use the Dusk ↔ Day slider under the plan. |
+| **Tour** | **Take the tour** (or **T**) flies from room to room with the notes; touch the view to stop. **[** and **]** step through the rooms yourself. |
+| **Sound** | Sound and Music buttons and a volume slider under the plan (**M** and **N**). Sound starts with your first click. |
 
 ### Checking a change
 
@@ -152,7 +154,9 @@ npm run check -- --no-build --out DIR  # reuse the last build; choose the output
 npm run sources                        # regenerate SOURCES.md from src/data/
 ```
 
-`check` runs the build in headless Chromium with software WebGL. Its frame rate is not representative of a real GPU. For a frame-rate readout in the app, press **F** or open it with `?stats`.
+`check` runs the build in headless Chromium with software WebGL; add `--gpu` to use the machine's own graphics (on Windows that is Direct3D, which is stricter about shaders: see `HANDOFF.md`). It needs Playwright's Chromium (`npx playwright-core install chromium`, once). For a frame-rate readout in the app, press **F** or open it with `?stats`.
+
+The screenshots on this page were taken before cast shadows, clouds and the wider overview were added, so the app now looks a little richer than they do.
 
 ---
 
@@ -161,8 +165,10 @@ npm run sources                        # regenerate SOURCES.md from src/data/
 Three.js and Vite, in plain JavaScript modules. There are no textures or models: every surface pattern is procedural, generated in the shaders.
 
 - **Real sections.** `src/geom/builder.js` clips every convex solid against the cut plane and generates true cap faces, tagged as section fill. Coplanar T-junctions are welded so no cracks show. Boulders, bushes and trees in `src/geom/nature.js` are built the same way, so they cut cleanly too.
-- **One shader, three targets.** The surface shader in `src/render/material.js` writes watercolour colour, view normals and a picking label in a single pass. It draws coursed masonry, slates, boards, flags, cobbles, wattle, painted false-ashlar and log ends, plus the weathering. It also handles daylight that dims indoors and up to 24 flickering fire lights.
-- **Ink and paper.** A post pass in `src/render/post.js` finds edges from depth, normals and labels, and draws them as wobbling, dry-brushed ink. It then pools pigment at wash edges, granulates it into the paper tooth and prints the whole frame on paper. Smoke, steam, flames and light halos are watercolour particles (`src/render/fx.js`).
+- **One shader, three targets.** The surface shader in `src/render/material.js` writes watercolour colour, view normals and a picking label in a single pass. It draws coursed masonry, slates, boards, flags, cobbles, wattle, painted false-ashlar and log ends, plus the weathering. It also handles daylight that dims indoors, the sun's cast shadows and up to 32 flickering fire lights.
+- **Sun and shade.** The sun's shadows come from a depth map of the whole castle drawn once when the page opens (`src/render/shadow.js`); the removed half casts nothing, so sunlight falls in through the cut. A soft patch under each figure sets it on the ground (`src/render/blobs.js`).
+- **Ink and paper.** A post pass in `src/render/post.js` finds edges from depth, normals and labels, and draws them as wobbling, dry-brushed ink. It then pools pigment at wash edges, granulates it into the paper tooth and prints the whole frame on paper, under a sky wash with clouds left bare in it. Smoke, steam, flames and light halos are watercolour particles (`src/render/fx.js`).
+- **Sound.** Everything heard is synthesised in `src/audio.js`: three tunes on a plucked lute, recorders, drone and tabor; wind, fire, water and birds; the beasts; and work in time with the hands that do it. There are no samples.
 - **People.** The figures in `src/people/` are articulated, built from smooth pleated surfaces of revolution and driven by looping routines of walks and poses. `life.js` populates the wards and fields. `banners.js` sets up the flags, which the vertex shader ripples with smooth cloth normals.
 - **The castle.** `src/castle/` holds the layout, the shell (curtains, towers, gatehouse, ranges, rock), the furnished rooms (`furnish.js`, `interiors.js`), the wards (`wards.js`), the landscape (`landscape.js`), and the fires and smoke (`ambient.js`).
 - **Mechanisms** live in `src/mech/`. **Glossary, notes and sources** live in `src/data/`.

@@ -5,7 +5,8 @@ import { lathe, chest, stool, bench, trestleTable, jug, bowl, loaf, log, cord, l
 import { rng } from '../geom/nature.js';
 import { lab } from '../data/labels.js';
 import { G } from './rooms.js';
-import { OUTER_Y, TOWERS, TOWER_R, TOWER_H, TOWER_IN, TOWER_CUT, TOWER_FLOORS, TOWER_CEIL, TURRET_A, IW, IC_H } from './layout.js';
+import { MAIN_CUT, planeY } from '../geom/builder.js';
+import { OUTER_Y, TOWERS, TOWER_R, TOWER_H, TOWER_IN, TOWER_CUT, TOWER_FLOORS, TOWER_CEIL, TURRET_A, IW, IC_H, CURTAIN_BREAK, NR } from './layout.js';
 import { pricket, testerBed, shield, kettleHat, crossbow, spear, lantern } from './interiors.js';
 
 // The two northern corner towers, cut open along the inner face of the north
@@ -24,6 +25,8 @@ const RI = TOWER_IN;
 const [F0, F1, F2, F3] = TOWER_FLOORS;
 // keep only the part of a tower north of the cut
 const CUT = { n: new THREE.Vector3(0, 0, 1), d: TOWER_CUT };
+// and the part south of it (the stub of the drum)
+const SOUTH = { n: new THREE.Vector3(0, 0, -1), d: -TOWER_CUT };
 
 /** Points and placements relative to a tower's inner wall face. */
 function frame(t) {
@@ -94,6 +97,27 @@ function shell(b, key) {
       b.cylinder(sx, sz, 1.7, TOWER_H, TOWER_H + 4, 16, { topKind: K.PAVING, topColor: P.lead });
       crenRing(b, sx, sz, 1.1, 1.7, TOWER_H + 4, { seg: 16, mh: 1.1 });
     });
+    // The rest of the drum, south of the cut, stands as a stub as high as the side curtain's (CURTAIN_BREAK), so
+    // the tower is round in plan and the curtain meets its outer face. It stops at the inner face of the
+    // curtain (x = IW.x0 or IW.x1): beyond that is the buttery or the store-house, built against it.
+    const side = key === 'nw' ? { n: new THREE.Vector3(1, 0, 0), d: IW.x0 } : { n: new THREE.Vector3(-1, 0, 0), d: -IW.x1 };
+    b.with({ planes: [MAIN_CUT, SOUTH, side] }, () => {
+      b.with({ addPlanes: [planeY(CURTAIN_BREAK.y0)] }, () => b.ring(t.x, t.z, RI, TOWER_R, OUTER_Y, CURTAIN_BREAK.y0 + 0.5, 40, 0, TAU, { innerKind: K.STONE, innerColor: 0xa59c86 }));
+      b.cylinder(t.x, t.z, RI, OUTER_Y, F0 - 0.1, 32);
+      b.with({ kind: K.PAVING, color: 0xa89d88, label: lab('towerFloor', room) }, () => b.cylinder(t.x, t.z, RI, F0 - 0.1, F0, 32));
+    });
+    // The store-house is built into the angle of the curtain and the garrison tower, so the drum stands in its
+    // north-east corner up to the roof (the loft floor and the rafters run into it).
+    if (key === 'ne') {
+      const r = NR.rooms.granary;
+      const zE = NR.z0 - 0.3; // the roof's eave line (roofRear in shell.js)
+      const s = (r.ridge - r.eave) / ((NR.z0 + NR.zf) / 2 - zE);
+      const n = new THREE.Vector3(0, 1, -s);
+      const k = n.length();
+      const roof = { n: n.divideScalar(k), d: (r.eave - 0.02 - s * zE) / k };
+      const inside = { n: new THREE.Vector3(1, 0, 0), d: IW.x1 };
+      b.with({ planes: [MAIN_CUT, SOUTH, inside, roof], group: G.granary }, () => b.cylinder(t.x, t.z, TOWER_R, OUTER_Y, r.ridge, 48));
+    }
     // arrow loops on the field faces
     b.with({ label: lab('arrowLoop') }, () => {
       const out = key === 'nw' ? [-Math.PI * 0.75, -Math.PI * 0.4, Math.PI] : [-Math.PI * 0.25, -Math.PI * 0.6, 0];

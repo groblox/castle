@@ -79,6 +79,7 @@ export class Tap extends Mechanism {
     if (id === 'faucet') {
       this.open = !this.open;
       this.openedAt = this.app.time;
+      if (this.open) this.app.audio.play(this.vent ? 'pour' : 'glug', { gain: 0.8, n: 4 });
       if (this.open && !this.vent) this.toast('The ale runs, then glugs and slows: no air can get into the cask to take the ale\'s place.');
       else if (this.open) this.toast('With the vent peg loosened, air enters at the top and the ale runs freely.');
     } else if (id === 'vent') {

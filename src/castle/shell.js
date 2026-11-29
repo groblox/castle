@@ -6,8 +6,33 @@ import { lab } from '../data/labels.js';
 import { G } from './rooms.js';
 import {
   WARD_Y, OUTER_Y, BASE_Y, IW, IC_T, IC_H, IC_OUT, OC_IN, OC_OUT, OC_H, TOWER_R, TOWER_H, TOWERS, TOWER_IN,
-  GH, HALL, SERV, NR, WELL, DITCH,
+  GH, HALL, SERV, NR, WELL, DITCH, CURTAIN_BREAK,
 } from './layout.js';
+
+// z of a corner tower's outer face, south of its centre, at x (the same for both towers, which mirror each other)
+const drumEdge = (x) => TOWERS.nw.z + Math.sqrt(TOWER_R * TOWER_R - (x - TOWERS.nw.x) ** 2);
+
+/**
+ * Clip planes that break a side curtain back where it meets a cut tower. The curtain stops at the tower's drum
+ * (whose southern part stands as a stub CURTAIN_BREAK.y0 high: see towers.js), and everything above a slant
+ * rising from y0 there to the parapet top `len` further south goes. The curtain's end sits inside the drum's
+ * wall, which curves across it; the slant starts halfway between where the drum meets its two faces.
+ */
+export function curtainBreak() {
+  const { y0, len } = CURTAIN_BREAK;
+  const zEnd = drumEdge(IW.x0); // the further north of the two
+  const z0 = (drumEdge(IC_OUT.x0) + zEnd) / 2;
+  const s = (IC_H + 2.6 - y0) / len;
+  const n = new THREE.Vector3(0, 1, -s);
+  const k = n.length();
+  return {
+    zEnd,
+    planes: [
+      { n: n.divideScalar(k), d: (y0 - s * z0) / k }, // keep y <= y0 + s (z - z0)
+      { n: new THREE.Vector3(0, 0, -1), d: -zEnd }, // keep z >= zEnd
+    ],
+  };
+}
 
 // Corners of the northern fall of the ground, split into planar triangles.
 export const NORTH_FALL = [
@@ -245,18 +270,22 @@ function innerCurtain(b) {
     b.with({ group: G.granary }, () => b.box(TOWERS.ne.x - inner - 0.3, OUTER_Y, IW.z0 - 0.3, IW.x1, IC_H, IW.z0));
 
     // west curtain (cut). Deeper footing for the undercroft.
-    b.with({ group: G.curtainW }, () => {
-      b.box(IC_OUT.x0, OUTER_Y, IW.z0, IW.x0, IC_H, SERV.z1, walkTop);
+    // Both side curtains are broken back where they meet the cut towers (curtainBreak); they start a little
+    // north of the cut so that the planes, not the box, make their ends.
+    const { zEnd, planes: brk } = curtainBreak();
+    const z0 = zEnd - 0.3;
+    b.with({ group: G.curtainW, addPlanes: brk }, () => {
+      b.box(IC_OUT.x0, OUTER_Y, z0, IW.x0, IC_H, SERV.z1, walkTop);
       b.box(IC_OUT.x0, -4, SERV.z1, IW.x0, IC_H, 0, walkTop);
-      b.with({ label: lab('parapet') }, () => cren(b, 'z', IW.z0, 0, IC_OUT.x0, IC_OUT.x0 + 0.9, IC_H));
+      b.with({ label: lab('parapet') }, () => cren(b, 'z', z0, 0, IC_OUT.x0, IC_OUT.x0 + 0.9, IC_H));
     });
     b.with({ group: G.hall }, () => hallFireplace(b));
     b.with({ group: G.curtainW, label: lab('chimney', 'hall') }, () => b.box(IC_OUT.x0 + 1.4, IC_H, -5.4, IW.x0 - 0.2, IC_H + 3.6, -3.8));
 
     // east curtain north of the gatehouse
-    b.with({ group: G.curtainE }, () => {
-      b.box(IW.x1, OUTER_Y, IW.z0, IC_OUT.x1, IC_H, GH.z0, walkTop);
-      b.with({ label: lab('parapet') }, () => cren(b, 'z', IW.z0, GH.z0, IC_OUT.x1 - 0.9, IC_OUT.x1, IC_H));
+    b.with({ group: G.curtainE, addPlanes: brk }, () => {
+      b.box(IW.x1, OUTER_Y, z0, IC_OUT.x1, IC_H, GH.z0, walkTop);
+      b.with({ label: lab('parapet') }, () => cren(b, 'z', z0, GH.z0, IC_OUT.x1 - 0.9, IC_OUT.x1, IC_H));
     });
   });
 }
@@ -520,12 +549,18 @@ function westRange(b) {
 
   // services block
   const S = SERV;
+  // its own north end wall, clear of the tower's drum (the curtain was its north wall when it ran up to it)
+  b.with({ ...stone, label: lab('crossWall', 'buttery') }, () => {
+    b.with({ group: G.buttery }, () => b.box(S.x0, OUTER_Y, S.zN, (S.part0 + S.part1) / 2, S.floor2, S.z0));
+    b.with({ group: G.pantry, label: lab('crossWall', 'pantry') }, () => b.box((S.part0 + S.part1) / 2, OUTER_Y, S.zN, ex0, S.floor2, S.z0));
+    b.with({ group: G.chamber, label: lab('crossWall', 'chamber') }, () => b.box(S.x0, S.floor2, S.zN, ex0, S.eaveY, S.z0));
+  });
   b.with({ ...stone, group: G.pantry, label: lab('partition', 'pantry') }, () => {
-    // east wall with gable
+    // east wall with gable; below the eaves it runs on to the curtain, closing the space north of the end wall
     const zr = (S.z0 + S.z1) / 2;
     b.loft(
-      [v3(ex0, OUTER_Y, S.z0), v3(ex1, OUTER_Y, S.z0), v3(ex1, OUTER_Y, S.z1), v3(ex0, OUTER_Y, S.z1)],
-      [v3(ex0, S.eaveY, S.z0), v3(ex1, S.eaveY, S.z0), v3(ex1, S.eaveY, S.z1), v3(ex0, S.eaveY, S.z1)],
+      [v3(ex0, OUTER_Y, IW.z0), v3(ex1, OUTER_Y, IW.z0), v3(ex1, OUTER_Y, S.z1), v3(ex0, OUTER_Y, S.z1)],
+      [v3(ex0, S.eaveY, IW.z0), v3(ex1, S.eaveY, IW.z0), v3(ex1, S.eaveY, S.z1), v3(ex0, S.eaveY, S.z1)],
     );
     b.solid([
       [v3(ex0, S.eaveY, S.z0), v3(ex0, S.eaveY, S.z1), v3(ex0, S.ridgeY, zr)],
