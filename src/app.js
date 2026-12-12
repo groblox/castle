@@ -10,6 +10,7 @@ import { RoomList } from './ui/roomlist.js';
 import { Minimap } from './ui/minimap.js';
 import { SiteSwitch } from './ui/siteswitch.js';
 import { site } from './sites.js';
+import { askedRoom, showRoomInAddress } from './site.js';
 import { Audio } from './audio.js';
 import { view as lodView } from './people/lod.js';
 
@@ -97,8 +98,21 @@ export class App {
       .catch(() => {})
       .then(() => {
         performance.mark('castle-compiled');
+        this._openAskedRoom();
         requestAnimationFrame(this._loop);
       });
+  }
+
+  /**
+   * A link may name a room (?room=keep): open on it, with its notes. An unknown
+   * name is dropped, leaving the whole castle. A visitor who has already chosen
+   * something while the page was loading keeps their choice.
+   */
+  _openAskedRoom() {
+    const id = askedRoom();
+    if (id === null || this.focus || this.following) return;
+    if (ROOMS.some((r) => r.id === id)) this.focusRoom(id, { instant: true });
+    else showRoomInAddress(null);
   }
 
   /**
@@ -308,6 +322,7 @@ export class App {
     this.backBtn.hidden = false;
     document.body.classList.add('focused');
     this.roomList.setActive(null);
+    showRoomInAddress(null);
     this.controls.setLimits(null);
     const p = a.e.root.position;
     const s = this.controls.state;
@@ -386,6 +401,7 @@ export class App {
     this.backBtn.hidden = false;
     document.body.classList.add('focused');
     this.roomList.setActive(id);
+    showRoomInAddress(id);
     if (!opts.keepPanel) this.panel.showRoom(room);
   }
 
@@ -403,6 +419,7 @@ export class App {
     this.backBtn.hidden = true;
     document.body.classList.remove('focused');
     this.roomList.setActive(null);
+    showRoomInAddress(null);
     this.panel.hide();
   }
 
