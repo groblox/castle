@@ -139,7 +139,8 @@ src/
     propsCarried.js    hand-held props attached to figure slots
     parts.js           helpers for small animated meshes; rig() merges a figure's parts into one mesh
     lod.js             how often each figure is worked out: every frame, every second, or every fourth (see Performance)
-  mech/                Mechanism base + windlass, spit, oven, hoist, tap, alarm (bell + portcullises), butts (archery); index.js registers them
+  mech/                Mechanism base + windlass, spit, oven, hoist, tap, alarm (bell + portcullises), butts (archery); index.js registers them;
+                       tour.js is how the tour works them (per-mechanism stop length and pacing, through controls() and act())
   data/activities.js   the live "Now: …" line for a followed person, from the pose of their current step
   data/                glossary (hover terms), labels (ids), notes (panel text), sources
   ui/                  controls (orbit/pan/zoom/fly), panel, room list, minimap, castle switch, style.css
@@ -206,6 +207,7 @@ These recipes are written for Aberwen (`src/castle/`, `src/data/`, `src/people/`
 **Add a mechanism.**
 1. Subclass `Mechanism` (`src/mech/base.js`), giving it `controls`, `act`, `status`, `update` and optional `grab` for pointer drags.
 2. Register it in `mech/index.js` and add a `MECH_NOTES` entry.
+3. The tour works it by pressing the `next` control. If that alone would show nothing, loop, or leave something running, give it a plan in `mech/tour.js`.
 
 **Add a source or note.**
 1. Add the entry to `SOURCES` in `sources.js`. Each needs `cite`, `short`, `claims` and optional `url`.
@@ -338,7 +340,6 @@ I could not listen to it where this was written: every voice was rendered offlin
 - A day cycle driven by `uDay`, with the household's routines changing with it (supper by candlelight, gates shut at dusk).
 - The southern half as an optional ghost, or a second cut through the chapel and the southern ranges.
 - Sound: the spit's sizzle, the minstrel's fiddle heard in the king's chamber, footsteps for more than the person followed.
-- The tour (now in: **Take the tour**, or **T**) could dwell on a mechanism and work it.
 - Performance: the items under *Still to try* in *Performance*.
 - Las Aguzaderas: replace the estimated heights and thicknesses from Molina Rozalem's or Mora-Figueroa's drawings; give the gate alternative (north side, with portcullis) as a toggle; more of the frontier day (a mounted patrol, herds driven inside when the signal is lit).
 

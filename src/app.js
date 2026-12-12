@@ -12,6 +12,7 @@ import { SiteSwitch } from './ui/siteswitch.js';
 import { site } from './sites.js';
 import { Audio } from './audio.js';
 import { view as lodView } from './people/lod.js';
+import { TourOperator } from './mech/tour.js';
 
 THREE.ColorManagement.enabled = false;
 
@@ -21,7 +22,7 @@ const SEATED = new Set(['sit', 'sitWork', 'sitCrank', 'polish', 'dice', 'milk', 
 const OVERVIEW = site.overview;
 const NARROW = window.matchMedia('(max-width: 760px), (max-height: 520px)'); // as in style.css
 const LIST_W = 264; // the room list and its margins, down the left of a wide window
-const TOUR_STOP = 16; // seconds at each room on the tour
+const TOUR_STOP = 16; // seconds at each room on the tour (longer where there is something to work: mech/tour.js)
 
 export class App {
   constructor(canvas) {
@@ -412,7 +413,8 @@ export class App {
 
   /**
    * The tour: every room in turn, with its notes, a quarter of a minute at
-   * each. Touching the view, choosing a room or pressing Esc ends it.
+   * each. Where there is a working mechanism it shows that instead, and works
+   * it. Touching the view, choosing a room or pressing Esc ends it.
    */
   tour(on) {
     if (!!this.touring === on) return;
@@ -423,7 +425,27 @@ export class App {
       this._tourAt = this.focus ? ROOMS.indexOf(this.focus) : -1;
       this._tourNext = 0;
       this.toast('A tour of the castle, room by room. Touch the view to stop.', 4500);
+    } else {
+      // whatever the tour was holding is let go of at once
+      this._tourOp?.release();
+      this._tourOp = null;
     }
+  }
+
+  _tourStep(dt) {
+    if (!this.touring || this.controls.flying) return;
+    if (this.time < this._tourNext) {
+      this._tourOp?.update(dt);
+      return;
+    }
+    this._tourOp?.leave();
+    this._tourAt = (this._tourAt + 1) % ROOMS.length;
+    const room = ROOMS[this._tourAt];
+    const mech = this.mechList.find((m) => m.room === room.id);
+    this.focusRoom(room.id, { keepPanel: !!mech });
+    if (mech) this.panel.showMech(mech);
+    this._tourOp = mech ? new TourOperator(mech) : null;
+    this._tourNext = this.time + (this._tourOp?.stay ?? TOUR_STOP);
   }
 
   toast(msg, ms = 5000) {
@@ -439,6 +461,10 @@ export class App {
     for (let s = 0; s < seconds; s += step) {
       this.time += step;
       shared.uTime.value = this.time;
+      if (this.touring) {
+        this.controls.update(step); // the tour waits for the camera to arrive
+        this._tourStep(step);
+      }
       this.world.update(this.time, step);
       for (const m of Object.values(this.mechs)) m.update && m.update(this.time, step);
     }
@@ -506,11 +532,7 @@ export class App {
     this.time += dt;
     const t0 = performance.now();
 
-    if (this.touring && this.time >= this._tourNext && !this.controls.flying) {
-      this._tourAt = (this._tourAt + 1) % ROOMS.length;
-      this._tourNext = this.time + TOUR_STOP;
-      this.focusRoom(ROOMS[this._tourAt].id);
-    }
+    this._tourStep(dt);
 
     // keep a followed person in the middle of the view
     if (this.following && !this.controls.flying) {
