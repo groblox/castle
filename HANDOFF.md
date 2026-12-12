@@ -40,6 +40,7 @@ This is the state of the project and what you need to know to carry it on. Read 
 npm install
 npm run dev                             # Vite dev server
 npm run check                           # build + headless render + screenshots; exits 1 on any console error
+npm run check -- --all --gpu            # the full sweep: both castles, every room, every mechanism control
 npm run check -- --shots keep,gate      # room ids from src/aguzaderas/rooms.js (Las Aguzaderas opens first)
 npm run check -- --query "?castle=aberwen" --shots kitchen,hall   # Aberwen; room ids from src/castle/rooms.js
 npm run check -- --no-build --out DIR   # reuse dist/; screenshots go to DIR (default .shots/, gitignored)
@@ -50,8 +51,10 @@ npm run sources                         # regenerate SOURCES.md and SOURCES-AGUZ
 
 ### `scripts/check.mjs` details
 
-- **Browser:** it looks for Playwright's own Chromium (`npx playwright-core install chromium`, once), then for an installed Chrome or Edge. The installed browser is a fallback only: `playwright-core` is pinned at 1.56, and a much newer Chrome drops the connection a few seconds in ("Target page, context or browser has been closed"). That is what happens on the Windows machine this was last worked on (Chrome 157): the page loads, the scene line prints with no console errors, then the connection goes. Installing Playwright's Chromium, or bringing `playwright-core` up to date, cures it.
-- **`--gpu`** matters on Windows: SwiftShader accepted the shader that Direct3D could not compile, so a check under SwiftShader alone did not catch a page that drew nothing (see *Direct3D*). The scene line prints the renderer in use, the number of programs and the load times, and the check fails if the context was lost.
+- **Browser:** it looks for Playwright's own Chromium (`npx playwright-core install chromium`, once), then for an installed Chrome or Edge, and prints which it used. `playwright-core` is pinned (1.66): a browser much newer than it can drop the connection part way ("Target page, context or browser has been closed"), and an old one can hang while unpacking its Chromium on a newer Node (1.56 did on Node 26). Bring it up to date if either happens.
+- **`--gpu`** matters on Windows: SwiftShader accepted the shader that Direct3D could not compile, so a check under SwiftShader alone did not catch a page that drew nothing (see *Direct3D*). Playwright's default headless browser draws only in software, so `--gpu` asks for the whole Chromium, and fails if the renderer still turns out to be SwiftShader. The scene line prints the renderer in use, the number of programs and the load times, and the check fails if the context was lost.
+- **`--all`**, for each castle in `SITES` (`src/site.js`): the overview; every room in the site's `ROOMS`; then every mechanism, through its panel. It presses each control the panel shows (and again when its label changes, as "Open…"/"Close…" does), holds the hold buttons for 35 simulated seconds and lets go, and after each press runs the simulation on for 10. A greyed-out control is waited for, then reached by using others again; if it never comes free the sweep fails. New rooms and mechanisms are picked up without touching the script. It does not drive the gestures on the model itself (clicking a part, dragging a crank). It does not take `--shots`, `--query`, `--eval` or `--probe`.
+- **Errors** are fatal at the step where they appear: the message names the castle, and the room, or the mechanism and control (an error thrown inside a mechanism's `act`, `update`, `status` or `controls` also carries its id, even if another mechanism was being worked at the time). A `FAILED-….png` of the page is saved beside the other screenshots.
 
 - **Shots:**
   - `--shots` takes room ids, `overview`, or `js:<code>` (JavaScript run in the page before the screenshot).
@@ -70,6 +73,10 @@ npm run sources                         # regenerate SOURCES.md and SOURCES-AGUZ
 - **Free camera for a screenshot:** call `__castle.overview({instant:true})` first, then `controls.jumpTo`.
   - The camera sits at `target + dist·(cos el·sin az, sin el, cos el·cos az)`, so **az = 0 looks north from the south** and az = 90° puts the camera on the east.
   - `jumpTo` does not keep the camera out of walls, so a careless position renders the inside of a tower.
+
+### CI
+
+`.github/workflows/check.yml` runs on pull requests and pushes to `main`: `npm ci`, `npm run build`, `npm run sources` (fails if that changes the tree), Playwright's Chromium, then the default check once for each castle, in SwiftShader. `.shots/` is uploaded as the `screenshots` artifact whether it passed or not. A third castle needs its own smoke step in the workflow (`--all` finds it by itself). Running the workflow by hand with **all** ticked does the full sweep instead, at 800 × 500; GitHub offers that only once the workflow file is on the repository's default branch.
 
 ## Two castles (sites)
 
@@ -321,7 +328,7 @@ I could not listen to it where this was written: every voice was rendered offlin
    - **Sawpits:** dug pits are later than 1290, so the sawyers work on trestles.
 4. **Hover text on fast-moving things.** Picking is asynchronous and throttled, so a quick bird or walker can show a stale tooltip.
 5. **Camera limits are boxes.** Inside a room the camera is kept in an axis-aligned `camBox`. Orbiting to the edge of the allowed angle can still put walls between you and the room in a few views.
-6. **No automated tests beyond `npm run check`.** It only catches console errors; visual regressions need a look at the screenshots.
+6. **No automated tests beyond `npm run check`.** It only catches console errors (and, with `--all`, controls that never become usable); visual regressions need a look at the screenshots.
 7. **Las Aguzaderas rests on incomplete evidence.** The details are in `docs/research/aguzaderas.md`.
    - **No published heights or wall thicknesses** were found online, so these are estimated from photographs. The keep's wall thicknesses and its stair in the east wall follow the Torre Lopera.
    - **The gate:** one source puts it in the west wall (modelled), another on the north side with a portcullis.

@@ -1,0 +1,63 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # GitHub offers "Run workflow" only once this file is on the repository's default branch.
+  workflow_dispatch:
+    inputs:
+      all:
+        description: Sweep every room and mechanism of both castles (slow in software)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.all && 120 || 30 }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Generated sources files are up to date
+        run: |
+          npm run sources
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff
+            echo "::error::'npm run sources' changed the tree: run it and commit the result."
+            exit 1
+          fi
+      - name: Install Playwright's Chromium
+        id: browser
+        run: npx playwright-core install --with-deps chromium
+      - name: Smoke check, Las Aguzaderas
+        if: ${{ !inputs.all }}
+        run: npm run check -- --no-build --out .shots/aguzaderas
+      - name: Smoke check, Aberwen
+        # even if the first castle failed, so that both are reported
+        if: ${{ !cancelled() && !inputs.all && steps.browser.outcome == 'success' }}
+        run: npm run check -- --no-build --query "?castle=aberwen" --out .shots/aberwen
+      - name: Full sweep
+        if: ${{ inputs.all }}
+        run: npm run check -- --all --no-build --w 800 --h 500
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: .shots/
+          include-hidden-files: true
+          if-no-files-found: warn
