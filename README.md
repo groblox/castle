@@ -141,7 +141,7 @@ npm run preview  # serve the production build
 | **Learn** | Hover anything for its name and a one-line gloss. Click a room, mechanism or person for notes and sources. |
 | **Meet people** | Click a person to greet them; use **Follow** in the panel to keep the camera on them. **Esc** stops. |
 | **Light** | Use the Dusk ↔ Day slider under the plan. |
-| **Tour** | **Take the tour** (or **T**) flies from room to room with the notes; touch the view to stop. **[** and **]** step through the rooms yourself. |
+| **Tour** | **Take the tour** (or **T**) flies from room to room with the notes, working each mechanism as it comes to it; touch the view or work a control yourself to stop. **[** and **]** step through the rooms yourself. |
 | **Sound** | Sound and Music buttons and a volume slider under the plan (**M** and **N**). Sound starts with your first click. |
 
 ### Links

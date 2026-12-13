@@ -199,11 +199,15 @@ export class Panel {
         b.addEventListener('pointerdown', (e) => {
           e.preventDefault();
           if (b.disabled) return;
+          this.app.tour(false); // working it by hand is taking over from the tour
           this.holding = { m, id: c.id };
           m.act(c.id, true);
         });
       } else {
-        b.addEventListener('click', () => m.act(c.id));
+        b.addEventListener('click', () => {
+          this.app.tour(false);
+          m.act(c.id);
+        });
       }
       box.appendChild(b);
       this.buttons.push(b);
