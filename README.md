@@ -148,13 +148,20 @@ npm run preview  # serve the production build
 
 ```sh
 npm run check                          # build, render headless, screenshot, fail on any console error
+npm run check -- --all --gpu           # both castles: overview, every room, every mechanism control
 npm run check -- --shots keep,gate    # screenshots of particular rooms (room ids); Las Aguzaderas opens first
 npm run check -- --query "?castle=aberwen" --shots kitchen,hall  # the same for Aberwen
 npm run check -- --no-build --out DIR  # reuse the last build; choose the output folder
-npm run sources                        # regenerate SOURCES.md from src/data/
+npm run sources                        # regenerate SOURCES.md and SOURCES-AGUZADERAS.md
 ```
 
-`check` runs the build in headless Chromium with software WebGL; add `--gpu` to use the machine's own graphics (on Windows that is Direct3D, which is stricter about shaders: see `HANDOFF.md`). It needs Playwright's Chromium (`npx playwright-core install chromium`, once). For a frame-rate readout in the app, press **F** or open it with `?stats`.
+`check` runs the build in headless Chromium with software WebGL; add `--gpu` to use the machine's own graphics (on Windows that is Direct3D, which is stricter about shaders: see `HANDOFF.md`).
+
+`--all` goes through both castles: the overview, every room, and every control of every working mechanism, with hold buttons pressed and let go. It stops at the first console or page error and names the room or mechanism it was on. Use it with `--gpu`; software frames make it very slow.
+
+Every pull request and every push to `main` is checked by GitHub Actions ([`.github/workflows/check.yml`](.github/workflows/check.yml)): a clean install and build, a failure if `npm run sources` changes a committed file, and a software-rendered smoke check of both castles' overviews. The screenshots are kept as an artifact of the run, pass or fail. The full sweep can be asked for by running the workflow by hand with **all** ticked.
+
+The check needs Playwright's Chromium (`npx playwright-core install chromium`, once). For a frame-rate readout in the app, press **F** or open it with `?stats`.
 
 The screenshots on this page were taken before cast shadows, clouds and the wider overview were added, so the app now looks a little richer than they do.
 
