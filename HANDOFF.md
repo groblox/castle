@@ -80,7 +80,7 @@ npm run sources                         # regenerate SOURCES.md and SOURCES-AGUZ
 
 ## Two castles (sites)
 
-The app shows one castle per page load. `src/site.js` reads `?castle=` (Las Aguzaderas, the first in `SITES`, when none is given; `?castle=aberwen` for Aberwen) and lists the castles for the switch at the top of the room list (`ui/siteswitch.js`), which reloads the page. `src/sites.js` exports `site`, the descriptor of the castle on show. Everything castle-specific is reached through it:
+The app shows one castle per page load. `src/site.js` reads `?castle=` (Las Aguzaderas, the first in `SITES`, when none is given; `?castle=aberwen` for Aberwen) and lists the castles for the switch at the top of the room list (`ui/siteswitch.js`), which reloads the page. `?room=<id>` opens a room once the shaders are compiled; `focusRoom`, `overview` and `follow` keep it up to date with `history.replaceState` (`site.js` again), and switching castle drops it. `src/sites.js` exports `site`, the descriptor of the castle on show. Everything castle-specific is reached through it:
 
 - `G`, `ROOMS`, `ROOM_BY_ID`, `roomGroups` (the headings in the room list);
 - `overview` (camera) and `day` (the default daylight);

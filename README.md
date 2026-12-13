@@ -144,6 +144,15 @@ npm run preview  # serve the production build
 | **Tour** | **Take the tour** (or **T**) flies from room to room with the notes; touch the view to stop. **[** and **]** step through the rooms yourself. |
 | **Sound** | Sound and Music buttons and a volume slider under the plan (**M** and **N**). Sound starts with your first click. |
 
+### Links
+
+The address says what is on show, so it can be bookmarked or sent to someone:
+
+- `?room=<id>` opens a room with its notes, e.g. `?room=keep`.
+- `?castle=aberwen` chooses Aberwen, and combines with it: `?castle=aberwen&room=kitchen`. Without `castle`, the room is one of Las Aguzaderas.
+
+The address follows you from room to room (without adding to the browser's history), and **Copy link** in a room's notes copies it. The room ids are in [`src/aguzaderas/rooms.js`](src/aguzaderas/rooms.js) and [`src/castle/rooms.js`](src/castle/rooms.js); an unknown one shows the whole castle.
+
 ### Checking a change
 
 ```sh

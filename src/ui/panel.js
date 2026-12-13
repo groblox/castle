@@ -1,4 +1,5 @@
 import { site } from '../sites.js';
+import { roomUrl } from '../site.js';
 import { activityOf } from '../data/activities.js';
 
 const { ROOM_BY_ID, glossary: GLOSSARY } = site;
@@ -101,7 +102,31 @@ export class Panel {
     this.current = { type: 'room', id: room.id };
     const note = ROOM_NOTES[room.id] || { body: [] };
     const { paras, src } = renderNote(note);
-    this._show(`<h2>${esc(room.name)}</h2><p class="terms">${esc(note.terms ?? '')}</p>${paras}${this._also(note)}${src}${this._footer()}`);
+    this._show(`<h2>${esc(room.name)}</h2><p class="terms">${esc(note.terms ?? '')}</p><p class="share"><button type="button" class="copy-link">Copy link</button></p>${paras}${this._also(note)}${src}${this._footer()}`);
+    this.body.querySelector('.copy-link').addEventListener('click', (e) => this._copyLink(e.currentTarget, roomUrl(room.id)));
+  }
+
+  /** Put a link on the clipboard and say so; where that cannot be done, show it ready to be copied by hand. */
+  async _copyLink(btn, url) {
+    this.app.tour(false); // or the notes would move on from under the visitor
+    const row = btn.parentElement;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // no clipboard at all (a page not served over https), or it was refused
+      if (!row.querySelector('input')) {
+        row.insertAdjacentHTML('beforeend', '<label>Couldn\u2019t copy it for you. Copy it from here:<input type="text" readonly></label>');
+      }
+      const field = row.querySelector('input');
+      field.value = url;
+      field.focus();
+      field.select();
+      return;
+    }
+    row.querySelector('label')?.remove();
+    btn.textContent = 'Copied \u2713';
+    clearTimeout(this._copiedTimer);
+    this._copiedTimer = setTimeout(() => (btn.textContent = 'Copy link'), 2000);
   }
 
   /** Notes on a person or beast; with the actor clicked, a live line on what they are doing and a Follow button. */
