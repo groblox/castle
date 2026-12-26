@@ -99,16 +99,16 @@ body.focused #titlebar p {
   opacity: 0;
 }
 body.focused #titlebar h1 {
-  opacity: 0.55;
+  opacity: 0.42;
 }
 
 #rooms {
   position: fixed;
-  top: 14px;
-  left: 14px;
+  top: 12px;
+  left: 12px;
   width: 236px;
-  padding: 10px 8px 8px;
-  max-height: calc(100vh - 28px);
+  padding: 8px 8px 8px;
+  max-height: calc(100vh - 24px);
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -119,7 +119,7 @@ body.focused #titlebar h1 {
 #siteswitch {
   display: flex;
   gap: 4px;
-  margin: 0 2px 10px;
+  margin: 0 2px 7px;
 }
 #siteswitch button {
   flex: 1;
@@ -154,17 +154,17 @@ body.focused #titlebar h1 {
   cursor: default;
 }
 #rooms h2 {
-  margin: 0 6px 6px;
-  font-size: 15px;
+  margin: 0 6px 4px;
+  font-size: 14.5px;
   font-weight: normal;
   font-variant: small-caps;
   letter-spacing: 0.08em;
   border-bottom: 1px solid var(--rule);
-  padding-bottom: 4px;
+  padding-bottom: 3px;
 }
 #roomlist h3 {
-  margin: 8px 6px 2px;
-  font-size: 11px;
+  margin: 6px 6px 2px;
+  font-size: 10.5px;
   font-weight: normal;
   text-transform: uppercase;
   letter-spacing: 0.12em;
@@ -175,10 +175,10 @@ body.focused #titlebar h1 {
   width: 100%;
   text-align: left;
   font: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
   background: none;
   border: none;
-  padding: 3px 8px;
+  padding: 2px 8px;
   color: var(--ink);
   cursor: pointer;
   border-radius: 2px;
@@ -206,9 +206,9 @@ body.focused #titlebar h1 {
 }
 #minimap {
   display: block;
-  margin: 10px auto 4px;
+  margin: 6px auto 2px;
   width: 100%;
-  max-width: 220px;
+  max-width: 210px;
   height: auto;
   aspect-ratio: 4 / 3;
   cursor: pointer;
@@ -217,10 +217,10 @@ body.focused #titlebar h1 {
 #tour {
   display: block;
   width: calc(100% - 12px);
-  margin: 6px auto 0;
+  margin: 5px auto 0;
   font: inherit;
   font-size: 13px;
-  padding: 4px 8px;
+  padding: 3.5px 8px;
   background: rgba(255, 252, 240, 0.6);
   border: 1px solid var(--rule);
   border-radius: 2px;
@@ -229,13 +229,36 @@ body.focused #titlebar h1 {
 }
 #about:hover,
 #tour:hover,
+#moods button:hover,
+#nav-bar button:hover,
 #soundbar button:hover:not(:disabled) {
   background: rgba(185, 139, 62, 0.18);
 }
-#tour.active {
+#tour.active,
+#moods button.active {
   background: rgba(162, 65, 47, 0.16);
   border-color: rgba(162, 65, 47, 0.5);
   color: var(--wash-red);
+}
+/* quick lighting mood presets under the Dusk-Day slider */
+#moods {
+  display: flex;
+  gap: 4px;
+  width: calc(100% - 12px);
+  margin: 3px auto 0;
+}
+#moods button {
+  flex: 1;
+  font: inherit;
+  font-size: 11.5px;
+  font-variant: small-caps;
+  letter-spacing: 0.04em;
+  padding: 2.5px 4px;
+  background: rgba(255, 252, 240, 0.5);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  color: var(--ink);
+  cursor: pointer;
 }
 /* sound: all of it, the music, and how loud */
 #soundbar {
@@ -301,17 +324,27 @@ input:focus-visible,
   font-style: italic;
 }
 
-#back {
+#nav-bar {
   position: fixed;
   left: 50%;
   bottom: 18px;
   transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 4;
+}
+#nav-bar button {
   font: inherit;
-  font-size: 15px;
-  padding: 7px 16px;
+  font-size: 14.5px;
+  padding: 7px 14px;
   cursor: pointer;
   color: var(--ink);
   border-radius: 3px;
+  white-space: nowrap;
+}
+#back .short {
+  display: none;
 }
 
 #panel {
@@ -336,7 +369,7 @@ input:focus-visible,
   }
 }
 #toast:not([hidden]),
-#back:not([hidden]) {
+#nav-bar:not([hidden]) {
   animation: rise-in 0.25s ease-out;
 }
 @keyframes rise-in {
@@ -612,7 +645,7 @@ input:focus-visible,
 @media (prefers-reduced-motion: reduce) {
   #panel:not([hidden]),
   #toast:not([hidden]),
-  #back:not([hidden]),
+  #nav-bar:not([hidden]),
   #loading svg path {
     animation: none;
   }
@@ -663,11 +696,15 @@ input:focus-visible,
     display: none;
   }
   #menu {
-    display: block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     position: fixed;
     top: 8px;
     left: 8px;
     z-index: 5;
+    min-height: 44px;
+    min-width: 44px;
     font: inherit;
     font-size: 15px;
     padding: 8px 12px;
@@ -677,10 +714,10 @@ input:focus-visible,
   }
   #rooms {
     display: none;
-    top: 54px;
+    top: 58px;
     left: 8px;
     width: min(320px, calc(100vw - 16px));
-    max-height: calc(100vh - 62px);
+    max-height: calc(100vh - 66px);
     z-index: 4;
   }
   body.menu #rooms {
@@ -694,11 +731,21 @@ input:focus-visible,
   }
   #roomlist button,
   #siteswitch button,
+  #moods button,
   #about,
   #tour,
   #soundbar button {
-    padding-top: 9px;
-    padding-bottom: 9px;
+    min-height: 44px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  #soundbar button {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .daylight input,
+  #soundbar input {
+    min-height: 36px;
   }
   #panel:not([hidden]) {
     animation-name: sheet-in;
@@ -713,32 +760,49 @@ input:focus-visible,
     padding: 14px 16px 16px;
   }
   #panel-close {
-    top: 2px;
+    top: 4px;
     right: 6px;
+    min-width: 44px;
+    min-height: 44px;
     font-size: 30px;
     padding: 4px 10px;
   }
   #panel .mech-controls button {
-    padding: 9px 14px;
+    min-height: 44px;
+    padding: 10px 14px;
   }
   #panel .copy-link {
-    padding: 8px 14px;
+    min-height: 44px;
+    padding: 10px 14px;
   }
   #panel .share input {
     font-size: 16px; /* smaller, and iOS zooms the page to it */
   }
-  #back {
+  #nav-bar {
     left: auto;
     right: 8px;
     top: 8px;
     bottom: auto;
     transform: none;
+    gap: 4px;
+  }
+  #nav-bar button {
+    min-height: 44px;
+    min-width: 44px;
     font-size: 14px;
-    padding: 8px 12px;
+    padding: 8px 10px;
+  }
+  #room-prev span,
+  #room-next span,
+  #back .long {
+    display: none;
+  }
+  #back .short {
+    display: inline;
   }
   #toast {
     bottom: auto;
-    top: 58px;
+    top: 60px;
     max-width: calc(100vw - 24px);
     font-size: 13px;
   }
@@ -756,7 +820,7 @@ input:focus-visible,
 @supports (height: 100dvh) {
   @media (max-width: 760px), (max-height: 520px) {
     #rooms {
-      max-height: calc(100dvh - 62px);
+      max-height: calc(100dvh - 66px);
     }
     #panel {
       max-height: 46dvh;

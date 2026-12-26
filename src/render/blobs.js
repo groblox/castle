@@ -112,4 +112,9 @@ export class Blobs {
     }
     if (dirty) this.spots.needsUpdate = true;
   }
+
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+  }
 }

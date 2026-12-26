@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { shared } from './material.js';
+import { shadowStrength } from './lighting.js';
 
 // The sun's cast shadows. The castle does not move and neither does the sun,
 // so the shadow map is drawn when the page opens and not again (unless the
@@ -43,6 +44,7 @@ export class SunShadow {
       side: THREE.BackSide,
       colorWrite: false,
     });
+    this.mat = mat;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
@@ -130,6 +132,12 @@ export class SunShadow {
 
   /** Shadows are crisp in full sun and weaker under a grey sky or at dusk. */
   setDay(day) {
-    shared.uShadowInfo.value.y = this.ready ? 0.6 + 0.4 * day : 0;
+    shared.uShadowInfo.value.y = shadowStrength(day, this.ready);
+  }
+
+  dispose() {
+    this.target.depthTexture?.dispose();
+    this.target.dispose();
+    this.mat.dispose();
   }
 }

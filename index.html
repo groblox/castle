@@ -25,6 +25,11 @@
       <div id="roomlist"></div>
       <canvas id="minimap" width="440" height="330" aria-label="Plan of the castle: click a room to fly there"></canvas>
       <label class="daylight" for="daylight"><span>Dusk</span><input id="daylight" type="range" min="0" max="1" step="0.01" value="0.25" aria-label="Daylight, from dusk to bright day" /><span>Day</span></label>
+      <div id="moods" role="group" aria-label="Lighting mood">
+        <button type="button" data-mood="dusk" data-day="0.05" title="Dusk firelight (L to cycle)">Dusk</button>
+        <button type="button" data-mood="morning" data-day="0.25" title="Overcast morning (L to cycle)">Morning</button>
+        <button type="button" data-mood="day" data-day="0.92" title="Bright daylight (L to cycle)">Day</button>
+      </div>
       <div id="soundbar" role="group" aria-label="Sound">
         <button id="sound" type="button" aria-pressed="true" title="All sound on or off (M)">Sound on</button>
         <button id="music" type="button" aria-pressed="true" title="Music on or off (N)">Music on</button>
@@ -32,11 +37,15 @@
       </div>
       <button id="tour" type="button" title="Fly from room to room with the notes (T)">Take the tour</button>
       <button id="about" type="button">About this castle &amp; sources</button>
-      <p class="hint mouse">Drag to orbit &middot; right-drag or WASD to pan &middot; scroll to zoom &middot; click a room, a person or a machine &middot; [ and ] step through the rooms &middot; Esc to return</p>
+      <p class="hint mouse">Drag to orbit &middot; right-drag / WASD pan &middot; scroll zoom &middot; [ ] rooms &middot; L light &middot; R reset &middot; Esc back</p>
       <p class="hint touch">Drag to orbit &middot; pinch to zoom &middot; two fingers to pan &middot; tap a room, a person or a machine</p>
     </nav>
 
-    <button id="back" class="paper" hidden>&larr; Back to the whole castle</button>
+    <div id="nav-bar" hidden role="group" aria-label="Room navigation">
+      <button id="room-prev" class="paper" type="button" title="Previous room ([)" aria-label="Previous room">&lsaquo; <span>Prev</span></button>
+      <button id="back" class="paper" type="button" hidden>&larr; <span class="long">Back to the whole castle</span><span class="short">Whole castle</span></button>
+      <button id="room-next" class="paper" type="button" title="Next room (])" aria-label="Next room"><span>Next</span> &rsaquo;</button>
+    </div>
 
     <aside id="panel" class="paper" hidden aria-live="polite">
       <button id="panel-close" aria-label="Close notes">&times;</button>

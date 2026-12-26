@@ -5,6 +5,15 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrap = (a) => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
+// Reused scratch vectors so pointer/wheel/keyboard/frame updates allocate zero garbage.
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _off = new THREE.Vector3();
+const _camPos = new THREE.Vector3();
+const _clamped = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+const _mv = new THREE.Vector3();
+
 /**
  * Orbit controls for a cutaway. Over the whole castle the camera can circle
  * all the way round; inside a room it orbits within limits that keep the
@@ -32,12 +41,18 @@ export class CutawayControls {
     this.enabled = true;
     this.onUserMove = null;
     this.shiftX = 0; // the picture's middle, as a fraction of the width right of centre (see App._lens)
+    this._unsub = [];
     this._bind();
+  }
+
+  _on(target, type, fn, opts) {
+    target.addEventListener(type, fn, opts);
+    this._unsub.push(() => target.removeEventListener(type, fn, opts));
   }
 
   _bind() {
     const el = this.dom;
-    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    this._on(el, 'contextmenu', (e) => e.preventDefault());
     // touch: one finger orbits (below); a second turns the gesture into pinch-zoom and two-finger pan
     const touches = new Map();
     let pinch = null;
@@ -45,7 +60,7 @@ export class CutawayControls {
       const [a, b] = [...touches.values()];
       return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     };
-    el.addEventListener('pointerdown', (e) => {
+    this._on(el, 'pointerdown', (e) => {
       if (!this.enabled) return;
       if (e.pointerType === 'touch') {
         touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -62,7 +77,7 @@ export class CutawayControls {
       this.dragging = { mode: pan ? 'pan' : 'orbit', x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, id: e.pointerId, moved: false };
       el.setPointerCapture(e.pointerId);
     });
-    el.addEventListener('pointermove', (e) => {
+    this._on(el, 'pointermove', (e) => {
       if (touches.has(e.pointerId)) {
         touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (pinch && touches.size === 2) {
@@ -106,9 +121,10 @@ export class CutawayControls {
         this.dragging = null;
       }
     };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
-    el.addEventListener(
+    this._on(el, 'pointerup', end);
+    this._on(el, 'pointercancel', end);
+    this._on(
+      el,
       'wheel',
       (e) => {
         if (!this.enabled) return;
@@ -120,7 +136,7 @@ export class CutawayControls {
       },
       { passive: false },
     );
-    window.addEventListener('keydown', (e) => {
+    this._on(window, 'keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
       const k = e.key.toLowerCase();
       if (['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
@@ -128,8 +144,14 @@ export class CutawayControls {
         if (k.startsWith('arrow')) e.preventDefault();
       }
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
-    window.addEventListener('blur', () => this.keys.clear());
+    this._on(window, 'keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    this._on(window, 'blur', () => this.keys.clear());
+  }
+
+  dispose() {
+    for (const off of this._unsub) off();
+    this._unsub.length = 0;
+    this.keys.clear();
   }
 
   /** Was the last pointer interaction a click (no drag)? */
@@ -140,14 +162,14 @@ export class CutawayControls {
   panScreen(dx, dy) {
     const h = this.dom.clientHeight || window.innerHeight;
     const scale = (2 * this.goal.dist * Math.tan((this.camera.fov * DEG) / 2)) / h;
-    const right = new THREE.Vector3(Math.cos(this.goal.az), 0, -Math.sin(this.goal.az));
-    const up = new THREE.Vector3(
+    _right.set(Math.cos(this.goal.az), 0, -Math.sin(this.goal.az));
+    _up.set(
       -Math.sin(this.goal.el) * Math.sin(this.goal.az),
       Math.cos(this.goal.el),
       -Math.sin(this.goal.el) * Math.cos(this.goal.az),
     );
-    this.goal.target.addScaledVector(right, -dx * scale);
-    this.goal.target.addScaledVector(up, dy * scale);
+    this.goal.target.addScaledVector(_right, -dx * scale);
+    this.goal.target.addScaledVector(_up, dy * scale);
   }
 
   zoomAt(cx, cy, f) {
@@ -161,14 +183,14 @@ export class CutawayControls {
     const ny = -((cy - rect.top) / rect.height) * 2 + 1;
     const halfH = Math.tan((this.camera.fov * DEG) / 2) * old;
     const halfW = halfH * this.camera.aspect;
-    const right = new THREE.Vector3(Math.cos(this.goal.az), 0, -Math.sin(this.goal.az));
-    const up = new THREE.Vector3(
+    _right.set(Math.cos(this.goal.az), 0, -Math.sin(this.goal.az));
+    _up.set(
       -Math.sin(this.goal.el) * Math.sin(this.goal.az),
       Math.cos(this.goal.el),
       -Math.sin(this.goal.el) * Math.cos(this.goal.az),
     );
-    const off = new THREE.Vector3().addScaledVector(right, nx * halfW).addScaledVector(up, ny * halfH);
-    this.goal.target.addScaledVector(off, 1 - real);
+    _off.set(0, 0, 0).addScaledVector(_right, nx * halfW).addScaledVector(_up, ny * halfH);
+    this.goal.target.addScaledVector(_off, 1 - real);
     this.goal.dist = nd;
   }
 
@@ -211,13 +233,13 @@ export class CutawayControls {
     if (L.camBox) {
       // keep the camera itself inside a box (e.g. inside the hall when looking
       // into the services), moving the target with it
-      const c = new THREE.Vector3(
+      _camPos.set(
         g.target.x + g.dist * Math.cos(g.el) * Math.sin(g.az),
         g.target.y + g.dist * Math.sin(g.el),
         g.target.z + g.dist * Math.cos(g.el) * Math.cos(g.az),
       );
-      const cc = L.camBox.clampPoint(c, new THREE.Vector3());
-      g.target.add(cc.sub(c));
+      L.camBox.clampPoint(_camPos, _clamped);
+      g.target.add(_clamped.sub(_camPos));
     }
     if (L.minCamY !== undefined) {
       const cy = g.target.y + g.dist * Math.sin(g.el);
@@ -229,19 +251,19 @@ export class CutawayControls {
     // keyboard pan in the horizontal plane
     if (this.enabled && this.keys.size) {
       const sp = this.goal.dist * 0.7 * dt;
-      const fwd = new THREE.Vector3(-Math.sin(this.goal.az), 0, -Math.cos(this.goal.az));
-      const right = new THREE.Vector3(Math.cos(this.goal.az), 0, -Math.sin(this.goal.az));
+      _fwd.set(-Math.sin(this.goal.az), 0, -Math.cos(this.goal.az));
+      _right.set(Math.cos(this.goal.az), 0, -Math.sin(this.goal.az));
       const k = this.keys;
-      const mv = new THREE.Vector3();
-      if (k.has('w') || k.has('arrowup')) mv.add(fwd);
-      if (k.has('s') || k.has('arrowdown')) mv.sub(fwd);
-      if (k.has('d') || k.has('arrowright')) mv.add(right);
-      if (k.has('a') || k.has('arrowleft')) mv.sub(right);
-      if (k.has('e')) mv.y += 1;
-      if (k.has('q')) mv.y -= 1;
-      if (mv.lengthSq() > 0) {
+      _mv.set(0, 0, 0);
+      if (k.has('w') || k.has('arrowup')) _mv.add(_fwd);
+      if (k.has('s') || k.has('arrowdown')) _mv.sub(_fwd);
+      if (k.has('d') || k.has('arrowright')) _mv.add(_right);
+      if (k.has('a') || k.has('arrowleft')) _mv.sub(_right);
+      if (k.has('e')) _mv.y += 1;
+      if (k.has('q')) _mv.y -= 1;
+      if (_mv.lengthSq() > 0) {
         this.flight = null;
-        this.goal.target.addScaledVector(mv.normalize(), sp);
+        this.goal.target.addScaledVector(_mv.normalize(), sp);
         this.onUserMove && this.onUserMove();
       }
     }

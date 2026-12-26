@@ -22,6 +22,11 @@ export class RoomList {
     }
   }
   setActive(id) {
-    for (const [rid, b] of this.buttons) b.classList.toggle('active', rid === id);
+    for (const [rid, b] of this.buttons) {
+      const active = rid === id;
+      b.classList.toggle('active', active);
+      if (active) b.setAttribute('aria-current', 'location');
+      else b.removeAttribute('aria-current');
+    }
   }
 }
