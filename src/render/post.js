@@ -83,11 +83,14 @@ export function makePostMaterial(target, paper, camera) {
         float fibre = pap.b;
 
         // hand wobble for the ink, and an off-register shift for the wash
-        vec2 wob = (vec2(papLo.g, paperAt(puv * 0.19 + 0.71).g) - 0.5) * 2.4 * uPx * px;
+        // scaled gently on narrow viewports so architectural ink stays fine and crisp on phones
+        float narrowScale = smoothstep(500.0, 950.0, uRes.x);
+        float wobAmt = mix(1.4, 2.2, narrowScale);
+        vec2 wob = (vec2(papLo.g, paperAt(puv * 0.19 + 0.71).g) - 0.5) * wobAmt * uPx * px;
         vec2 uvI = vUv + wob;
-        vec2 uvC = vUv + wob * 1.6 + vec2(0.6, -0.4) * uPx * px;
+        vec2 uvC = vUv + wob * 1.5 + vec2(0.55, -0.35) * uPx * px;
 
-        float th = max(1.0, 0.9 * uPx);
+        float th = clamp(mix(0.75, 0.92, narrowScale) * uPx, 0.85, 1.45);
         vec2 dx = vec2(px.x * th, 0.0);
         vec2 dy = vec2(0.0, px.y * th);
 
@@ -127,22 +130,22 @@ export function makePostMaterial(target, paper, camera) {
           float sameL = float(lL.rg == lC.rg) * float(lR.rg == lC.rg) * float(lD.rg == lC.rg) * float(lU.rg == lC.rg);
           eLabel = (1.0 - sameL) * 0.55;
           if (isCut(lC.b)) {
-            vec2 dx2 = dx * 1.6, dy2 = dy * 1.6;
+            vec2 dx2 = dx * 1.65, dy2 = dy * 1.65;
             float notCut = float(!isCut(lab(uvI - dx2).b)) + float(!isCut(lab(uvI + dx2).b))
                          + float(!isCut(lab(uvI - dy2).b)) + float(!isCut(lab(uvI + dy2).b));
             eCut = clamp(notCut, 0.0, 1.0);
           }
         }
 
-        float ink = max(max(eDepth, eNormal), max(eLabel, eCut));
+        float ink = max(max(eDepth, eNormal * 0.96), max(eLabel, eCut * 1.12));
         // hairline cracks where polygons meet (T-junctions): a pixel much
         // farther than all four neighbours is filled in rather than inked
         float wN = min(min(wL, wR), min(wD, wU));
         float crack = float(wC < wN * 0.97);
         ink *= 1.0 - crack;
-        // dry-brush breakup and pressure variation
-        float press = 0.72 + 0.4 * grain;
-        press *= smoothstep(0.18, 0.42, paperAt(puv * 0.5 + 0.13).g + 0.12);
+        // dry-brush breakup and pressure variation (cut section borders stay slightly more confident)
+        float press = mix(0.74, 0.88, eCut) + 0.36 * grain;
+        press *= smoothstep(0.16, 0.42, paperAt(puv * 0.5 + 0.13).g + 0.14);
         ink *= clamp(press, 0.0, 1.0);
         ink *= 1.0 - fade * 0.82;
         ink *= uInkAmt;
@@ -191,31 +194,48 @@ export function makePostMaterial(target, paper, camera) {
         }
 
         // ---- sky ---------------------------------------------------------------
-        // Paper, with an uneven wash high up: grey cloud by default, bluer by day, a warm band low down at
-        // dusk. Clouds are the paper left bare: soft-edged gaps in the wash that drift with the wind, and
-        // slide across as the view turns.
+        // Paper, with a layered watercolour sky wash: cool twilight slate-indigo at dusk, soft grey-blue
+        // autumn morning, luminous cerulean by day; warm apricot-amber horizon glow at dusk, honey-cream
+        // atmospheric mist by day. Clouds are paper left bare with sunlit warm rims.
         vec3 bg = uPaperCol;
-        float skyBand = smoothstep(0.3, 0.95, vUv.y + (papLo.g - 0.5) * 0.25);
-        vec2 cuv = vec2(vUv.x * uRes.x / uRes.y, vUv.y) * vec2(0.2, 0.4) + uSky + vec2(uTime * 0.0035, 0.0);
-        float cl = paperAt(cuv).g * 0.65 + paperAt(cuv * 2.3 + vec2(uTime * 0.0021, 0.31)).g * 0.35;
-        float cloud = smoothstep(0.46, 0.62, cl);
+        float skyBand = smoothstep(0.24, 0.96, vUv.y + (papLo.g - 0.5) * 0.22);
+        float zenith = smoothstep(0.45, 0.98, vUv.y);
+        vec2 cuv = vec2(vUv.x * uRes.x / uRes.y, vUv.y) * vec2(0.19, 0.38) + uSky + vec2(uTime * 0.0032, 0.0);
+        float cl = paperAt(cuv).g * 0.62 + paperAt(cuv * 2.25 + vec2(uTime * 0.002, 0.31)).g * 0.38;
+        float cloud = smoothstep(0.47, 0.63, cl);
         // the underside of a cloud takes a little more of the wash
-        float under = smoothstep(0.38, 0.48, cl) * (1.0 - cloud);
-        vec3 skyCol = mix(vec3(0.58, 0.59, 0.66), vec3(0.6, 0.75, 0.88), uDay);
-        float wash = skyBand * mix(0.5, 0.42, uDay) * (1.0 - cloud * mix(0.4, 0.85, uDay)) + under * skyBand * 0.07;
+        float under = smoothstep(0.38, 0.49, cl) * (1.0 - cloud);
+        float dusk = 1.0 - smoothstep(0.0, 0.42, uDay);
+        vec3 duskSky = mix(vec3(0.44, 0.45, 0.58), vec3(0.25, 0.29, 0.46), zenith);
+        vec3 mornSky = mix(vec3(0.62, 0.64, 0.70), vec3(0.50, 0.56, 0.66), zenith);
+        vec3 daySky = mix(vec3(0.64, 0.78, 0.90), vec3(0.45, 0.66, 0.84), zenith);
+        vec3 skyCol = uDay < 0.35
+          ? mix(duskSky, mornSky, smoothstep(0.0, 0.35, uDay))
+          : mix(mornSky, daySky, smoothstep(0.35, 1.0, uDay));
+        float wash = skyBand * mix(0.64, 0.46, uDay) * (1.0 - cloud * mix(0.42, 0.84, uDay)) + under * skyBand * 0.08;
         bg = mix(bg, skyCol, wash);
-        // dusk: a warm glow low in the sky, catching the clouds
-        float dusk = 1.0 - smoothstep(0.0, 0.4, uDay);
-        bg = mix(bg, vec3(0.95, 0.68, 0.46), (1.0 - smoothstep(0.15, 0.7, vUv.y)) * dusk * 0.32);
-        bg = mix(bg, vec3(0.98, 0.8, 0.6), cloud * skyBand * dusk * 0.2);
+        // warm atmospheric horizon glow: rich amber-apricot band at dusk, pale sunlit cream mist by day
+        float horizon = exp(-pow((vUv.y - 0.36) * 2.6, 2.0));
+        bg = mix(bg, vec3(0.96, 0.64, 0.42), horizon * dusk * 0.42);
+        bg = mix(bg, vec3(0.99, 0.82, 0.58), cloud * skyBand * dusk * 0.26);
+        bg = mix(bg, vec3(0.98, 0.95, 0.88), horizon * uDay * 0.16);
+        // faint early-evening stars high in the dusk zenith (only when deeply into dusk)
+        float starVis = smoothstep(0.22, 0.0, uDay) * smoothstep(0.62, 0.92, vUv.y) * (1.0 - cloud);
+        vec2 sg = floor((vUv * vec2(uRes.x / uRes.y, 1.0) + uSky * 0.5) * 46.0);
+        vec2 sf = fract((vUv * vec2(uRes.x / uRes.y, 1.0) + uSky * 0.5) * 46.0) - 0.5;
+        float sh = fract(sin(dot(sg, vec2(127.1, 311.7))) * 43758.5453);
+        float twinkle = 0.65 + 0.35 * sin(uTime * (1.8 + sh * 3.0) + sh * 40.0);
+        float star = step(0.982, sh) * (1.0 - smoothstep(0.05, 0.16, length(sf))) * starVis * twinkle;
+        bg = mix(bg, vec3(0.99, 0.95, 0.84), star * 0.72);
         // the wash granulates in the tooth of the paper
-        bg *= 1.0 - (0.5 - grain) * 0.12 * wash;
+        bg *= 1.0 - (0.5 - grain) * 0.13 * wash;
         // where there is no geometry the colour target holds paper plus any
         // smoke or steam drawn over it: carry that across onto the sky wash
         col = mix(bg * (col / uPaperCol), col, hasC);
 
-        // ink over the wash
-        col = mix(col, uInk, clamp(ink, 0.0, 1.0) * 0.92);
+        // ink over the wash (subtle warm-ink contrast on dusk vs crisp sepia-black by day)
+        vec3 inkTint = mix(uInk * vec3(0.88, 0.90, 1.05), uInk, smoothstep(0.0, 0.35, uDay));
+        col = mix(col, inkTint, clamp(ink, 0.0, 1.0) * 0.92);
 
         // paper over everything: mottling and fibres
         col *= 0.955 + 0.07 * mott;
@@ -223,7 +243,7 @@ export function makePostMaterial(target, paper, camera) {
         col *= 0.985 + 0.03 * grain;
         // gentle vignette
         vec2 vv = vUv - 0.5;
-        col *= 1.0 - dot(vv, vv) * mix(0.55, 0.22, uDay);
+        col *= 1.0 - dot(vv, vv) * mix(0.46, 0.20, uDay);
 
         oColor = vec4(col, 1.0);
       }

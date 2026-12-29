@@ -26,4 +26,6 @@ export function setupEffects(fx) {
   fx.flames('signalFire', [SIGNAL, [SIGNAL[0] + 0.25, SIGNAL[1], SIGNAL[2] + 0.1]], { count: 6, size: 0.55, rise: 0.8, on: 0 });
   fx.light(LIGHT.signal, [SIGNAL[0], SIGNAL[1] + 0.5, SIGNAL[2]], 1.6);
   fx.setLight(LIGHT.signal, 0);
+  // subtle warm dust motes in the keep chambers and over the courtyard fire
+  fx.motes('keepMotes', [[0, KEEP.floor2 + 1.8, -1.2], [hx, 2.0, hz]], { count: 10, jitter: [2.2, 1.4, 1.8], alpha: 0.2 });
 }

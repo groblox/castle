@@ -229,10 +229,12 @@ vec3 bannerAt(vec2 q) {
   float u = q.x;
   float v = q.y;
   float vv = uBannerSize.w > 0.5 ? 0.5 + (v - 0.5) * (1.0 - u * 0.95) : v;
-  float wave = sin(u * 9.5 - uTime * 5.2 * uGust + uBannerSize.z + v * 0.6) * (0.04 + 0.2 * u) * uGust;
-  wave += sin(u * 17.0 - uTime * 8.0 + v * 2.0) * 0.03 * u;
-  float along = u * uBannerSize.x * (0.97 + 0.03 * uGust);
-  float droop = (1.0 - uGust) * u * u * 0.6;
+  float wave = sin(u * 9.5 - uTime * 5.2 * uGust + uBannerSize.z + v * 0.6) * (0.04 + 0.22 * u) * uGust;
+  wave += sin(u * 17.0 - uTime * 8.4 + uBannerSize.z * 1.7 + v * 2.0) * 0.035 * u * uGust;
+  wave += sin(u * 27.0 - uTime * 11.5 - v * 2.6) * 0.014 * u * u;
+  float along = u * uBannerSize.x * (0.96 + 0.04 * uGust);
+  float billow = sin(u * 6.0 - uTime * 3.8 * uGust + uBannerSize.z) * 0.05 * u * uGust;
+  float droop = (1.0 - uGust) * u * u * 0.55 - billow;
   vec2 xz = uBannerTop.xz + uBannerWind * along + vec2(-uBannerWind.y, uBannerWind.x) * wave;
   return vec3(xz.x, uBannerTop.y - vv * uBannerSize.y - droop, xz.y);
 }
@@ -453,21 +455,30 @@ float lichen(vec2 uv, float scale, float density) {
   return on * (1.0 - smoothstep(r * 0.6, r, d)) * lodF(gFu * scale, 1.0);
 }
 
-// The sun's cast shadow at a point: 1 in the light, 0 in shadow. Four filtered taps a texel or so apart, the
-// lookup nudged by the wash noise so the edge of the shadow is soft and a little ragged, like the edge of a wash.
+// The sun's cast shadow at a point: 1 in the light, 0 in shadow. Five rotated filtered taps around the sample,
+// nudged by the wash noise so the shadow edge is free of banding and softly ragged like a watercolour wash.
 float sunlit(vec3 p, vec3 N, float ndl, vec2 jit) {
   if (uShadowInfo.y <= 0.0) return 1.0;
-  // start a little off the surface, more where the light only grazes it
-  vec3 q = (uShadowMat * vec4(p + N * uShadowInfo.z * (1.6 + 2.4 * (1.0 - clamp(ndl, 0.0, 1.0))), 1.0)).xyz;
+  // start a little off the surface, more where the light only grazes it to eliminate acne on sloped roofs/masonry
+  float slope = 1.0 - clamp(ndl, 0.0, 1.0);
+  vec3 q = (uShadowMat * vec4(p + N * uShadowInfo.z * (1.7 + 2.6 * slope), 1.0)).xyz;
   if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z > 1.0) return 1.0;
-  q.z -= uShadowInfo.w;
-  q.xy += (jit - 0.5) * uShadowInfo.x * 3.0;
-  float r = uShadowInfo.x * 1.1;
-  float s = textureLod(tShadow, q + vec3(-r, -r * 0.35, 0.0), 0.0)
-          + textureLod(tShadow, q + vec3(r * 0.35, -r, 0.0), 0.0)
-          + textureLod(tShadow, q + vec3(r, r * 0.35, 0.0), 0.0)
-          + textureLod(tShadow, q + vec3(-r * 0.35, r, 0.0), 0.0);
-  return mix(1.0, s * 0.25, uShadowInfo.y);
+  q.z -= uShadowInfo.w * (1.0 + 1.4 * slope);
+  q.xy += (jit - 0.5) * uShadowInfo.x * 2.4;
+  float ang = (jit.x * 6.2831853 + jit.y * 3.1415926);
+  float ca = cos(ang), sa = sin(ang);
+  mat2 rot = mat2(ca, -sa, sa, ca);
+  float r = uShadowInfo.x * 1.25;
+  vec2 o1 = rot * vec2(-0.92, -0.38) * r;
+  vec2 o2 = rot * vec2(0.38, -0.92) * r;
+  vec2 o3 = rot * vec2(0.92, 0.38) * r;
+  vec2 o4 = rot * vec2(-0.38, 0.92) * r;
+  float s = textureLod(tShadow, q, 0.0) * 0.24
+          + (textureLod(tShadow, q + vec3(o1, 0.0), 0.0)
+          +  textureLod(tShadow, q + vec3(o2, 0.0), 0.0)
+          +  textureLod(tShadow, q + vec3(o3, 0.0), 0.0)
+          +  textureLod(tShadow, q + vec3(o4, 0.0), 0.0)) * 0.19;
+  return mix(1.0, s, uShadowInfo.y);
 }
 
 void main() {
@@ -778,36 +789,43 @@ void main() {
   // ---- watercolour light --------------------------------------------------
   vec3 toCam = uCamPos - vWorld;
   float camD = length(toCam);
+  float inside = roofed(vWorld);
   vec3 col;
   if (unlit || cut) {
-    col = cut ? base * mix(0.74, 1.0, uDay) : base;
+    // Architectural section poche: crisp, parchment-lifted cutaway faces stay clearly separated from dark rooms
+    vec3 cutTone = mix(vec3(0.76, 0.74, 0.72), vec3(1.02, 1.0, 0.96), uDay);
+    col = cut ? base * cutTone : base;
   } else {
     // two washes: a light one everywhere, a cool shadow wash with ragged edges
-    float ndl = dot(N, uSunDir) + (blot - 0.5) * 0.25;
+    float ndl = dot(N, uSunDir) + (blot - 0.5) * 0.24;
     // faces turned completely away from the sun cannot receive direct sunlight, so skip the shadow-map taps
     float sun = (ndl > -0.05 || sheen > 0.0) ? sunlit(vWorld, N, ndl, vec2(blot2, blot)) : 0.0;
-    float lit = (smoothstep(-0.05, 0.2, ndl) * 0.62 + smoothstep(0.45, 0.7, ndl) * 0.18) * sun;
+    float lit = (smoothstep(-0.06, 0.22, ndl) * 0.64 + smoothstep(0.42, 0.7, ndl) * 0.18) * sun;
     float sky = 0.5 + 0.5 * N.y;
-    // grey, low light by default; warm low sun towards dusk; full sun by day
+    // cool indigo/slate shadow at dusk -> crisp cerulean-cool shadow by day; warm golden dusk sun -> bright warm daylight
     // cool sky fill from above, subtle warm stone/earth bounce from below
-    vec3 hemi = mix(vec3(1.03, 0.97, 0.89), vec3(0.92, 0.96, 1.05), sky);
-    vec3 shadowTint = mix(vec3(0.38, 0.42, 0.58), vec3(0.66, 0.68, 0.80), uDay) * hemi;
-    vec3 sunCol = mix(vec3(0.98, 0.8, 0.62), vec3(1.05, 1.01, 0.95), uDay);
-    vec3 shade = mix(shadowTint, sunCol, lit * mix(0.55, 1.0, uDay)) + 0.05 * sky;
-    float daylight = mix(0.32, 1.0, uDay);
-    float inside = roofed(vWorld);
-    daylight *= 1.0 - inside * mix(0.62, 0.22, uDay);
+    vec3 hemi = mix(vec3(1.06, 0.98, 0.87), vec3(0.89, 0.95, 1.08), sky);
+    vec3 shadowTint = mix(vec3(0.32, 0.38, 0.56), vec3(0.64, 0.68, 0.84), uDay) * hemi;
+    vec3 sunCol = mix(vec3(1.06, 0.76, 0.52), vec3(1.06, 1.01, 0.93), uDay);
+    vec3 shade = mix(shadowTint, sunCol, lit * mix(0.62, 1.0, uDay)) + vec3(0.04, 0.05, 0.07) * sky;
+    float daylight = mix(0.30, 1.0, uDay);
+    // roofed interiors dim cleanly against sunlit exteriors, with a subtle warm parchment floor so shadowed rooms stay legible
+    daylight *= 1.0 - clamp(inside, 0.0, 1.25) * mix(0.56, 0.24, uDay);
     col = base * shade * daylight;
+    // gentle indoor ambient lift from cutaway open face so unlit chambers read as ink-and-wash rather than black voids
+    col += base * vec3(0.055, 0.05, 0.046) * clamp(inside, 0.0, 1.0) * (0.45 + 0.55 * max(N.z, 0.0));
     // delicate grazing lift on sunlit forms so figures and round towers separate cleanly
     vec3 V = toCam / max(camD, 1e-4);
-    float rim = pow(1.0 - abs(dot(N, V)), 3.0) * sun * daylight * (0.04 + 0.05 * uDay);
-    col = mix(col, sunCol * 0.95, rim);
+    float rim = pow(1.0 - abs(dot(N, V)), 3.0) * sun * daylight * (0.045 + 0.055 * uDay);
+    col = mix(col, sunCol * 0.96, rim);
     // glints: the paper left bare
     col = mix(col, vec3(1.0, 0.98, 0.93), sheen * sun * daylight);
   }
 
-  // fire glow: warm wash near hearths. The table holds only the lights that are lit and within reach of the view.
+  // fire glow: warm direct wash plus soft indirect hearth bounce in roofed rooms.
+  // The table holds only the lights that are lit and within reach of the view.
   vec3 glow = vec3(0.0);
+  vec3 bounce = vec3(0.0);
   int fires = int(uTableInfo.x + 0.5);
   for (int i = 0; i < MAX_FIRES; i++) {
     if (i >= fires) break;
@@ -816,13 +834,25 @@ void main() {
     float dd = dot(d, d);
     if (dd > 472.0) continue; // beyond LIGHT_REACH^2: falloff is zero
     // inverse-square, less a sliver so that it reaches nothing at LIGHT_REACH and the table can leave it out
-    float fall = fp.w * max(1.0 / (1.0 + dd * 0.35) - 0.006, 0.0);
-    float facing = unlit ? 1.0 : clamp(dot(N, d) * inversesqrt(max(dd, 1e-6)) * 0.6 + 0.5, 0.0, 1.0);
-    glow += uFireCol[i].rgb * (fall * facing);
+    float fall = fp.w * max(1.0 / (1.0 + dd * 0.34) - 0.006, 0.0);
+    float ndf = dot(N, d) * inversesqrt(max(dd, 1e-6));
+    float facing = unlit ? 1.0 : clamp(ndf * 0.62 + 0.48, 0.0, 1.0);
+    vec3 fc = uFireCol[i].rgb;
+    glow += fc * (fall * facing);
+    // soft omnidirectional warm bounce off limewash/stone/timber inside roofed chambers
+    float bFall = fp.w * max(1.0 / (1.0 + dd * 0.14) - 0.015, 0.0);
+    bounce += fc * (bFall * (0.22 + 0.18 * (0.5 - 0.5 * N.y)));
   }
   // firelight carries the rooms when daylight is low, with a soft rolloff so bright hearths glow rather than clip
-  vec3 softGlow = glow / (1.0 + glow * 0.28);
-  col += base * softGlow * mix(1.55, 0.85, uDay) + softGlow * vec3(0.06, 0.055, 0.04);
+  vec3 softGlow = glow / (1.0 + glow * 0.30);
+  vec3 softBounce = (bounce / (1.0 + bounce * 0.65)) * (0.28 + 0.72 * clamp(inside, 0.0, 1.0));
+  if (!cut) {
+    col += base * (softGlow * mix(1.68, 0.92, uDay) + softBounce * mix(0.68, 0.24, uDay))
+         + softGlow * vec3(0.07, 0.055, 0.032);
+  } else {
+    // faint warm rim bleed onto cut masonry edges adjacent to hearths without washing out section readability
+    col += base * softBounce * mix(0.22, 0.08, uDay);
+  }
 
   // blotchy pigment density
   col *= 0.94 + 0.1 * blot;
@@ -833,9 +863,11 @@ void main() {
 
   if (unlit) col = vCol * (0.9 + 0.2 * blot2) + uEmissive * 0.1;
 
-  // aerial perspective: distant things soften towards a light sky-tinted paper wash
-  vec3 hazeCol = mix(uPaper, mix(vec3(0.84, 0.80, 0.78), vec3(0.84, 0.89, 0.93), uDay), 0.35);
-  col = mix(col, hazeCol, smoothstep(85.0, 310.0, camD) * 0.38);
+  // aerial perspective: distant things soften towards a horizon-matched sky/paper wash
+  vec3 duskHaze = vec3(0.86, 0.74, 0.66);
+  vec3 dayHaze = vec3(0.84, 0.89, 0.93);
+  vec3 hazeCol = mix(uPaper, mix(duskHaze, dayHaze, smoothstep(0.0, 0.65, uDay)), 0.42);
+  col = mix(col, hazeCol, smoothstep(85.0, 310.0, camD) * 0.4);
 
   // fade back towards the paper when another room is in focus
   float f = vFade;

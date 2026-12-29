@@ -78,18 +78,20 @@ export function setupEffects(fx) {
   tips.push([-22.1, 6.46, -17.2], [22.4, 6.86, -5.95], [21.2, 12.68, -3.3]);
   fx.flames('candles', tips, { count: 2, size: 0.07, rise: 0.06 });
 
-  // a brazier on the wall-walk for the watch
+  // a brazier on the wall-walk for the watch, with a light wisp of smoke
   fx.flames('brazier', [[6.6, 12.78, -21.3], [6.5, 12.78, -21.2]], { count: 4, size: 0.3, rise: 0.35 });
+  fx.smoke('brazierSmoke', [[6.55, 13.15, -21.25]], { count: 10, rise: 5.5, size0: 0.32, size1: 1.8, alpha: 0.2, spread: 0.7, wind: [1.6, -0.5] });
   fx.light(15, [6.6, 13.0, -21.3], 0.7);
   fx.glow('brazierGlow', [[6.6, 13.0, -21.3]], { size: 2.4, alpha: 0.3 });
 
   // cressets at the inner gate arch and outside the outer gate, lit towards dusk
   for (const [slot, p] of [[16, [20.5, 2.65, -1.35]], [17, [40.35, 1.75, -2.6]]]) {
     fx.flames(`cresset${slot}`, [p], { count: 5, size: 0.35, rise: 0.45 });
+    fx.smoke(`cressetSmoke${slot}`, [[p[0], p[1] + 0.45, p[2]]], { count: 8, rise: 4.0, size0: 0.28, size1: 1.4, alpha: 0.22, spread: 0.6, wind: [1.2, -0.4] });
     fx.light(slot, p, 0.8, 0xffa040, { dusk: true });
     fx.glow(`cressetGlow${slot}`, [p], { size: 3.0, alpha: 0.35, dusk: true });
   }
-  fx.duskFlames(['cresset16', 'cresset17']);
+  fx.duskFlames(['cresset16', 'cresset17', 'cressetSmoke16', 'cressetSmoke17']);
 
   // firelight showing at the hall and gatehouse windows
   for (const z of [-5.6, -2.2]) fx.glow(`hallWin${z}`, [[-12.4, 4.6, z]], { size: 3.0, alpha: 0.14, color: 0xffa860 });
@@ -129,11 +131,17 @@ export function setupEffects(fx) {
   });
 
   const c = S.chimneys;
-  fx.smoke('chimneys', [c.kitchenA, c.kitchenB, c.bakehouse, c.brewhouse, c.hall], { count: 16 });
-  fx.smoke('louvre', [c.louvre], { count: 14, alpha: 0.28, size0: 0.8 });
+  fx.smoke('chimneys', [c.kitchenA, c.kitchenB, c.bakehouse, c.brewhouse, c.hall], { count: 22 });
+  fx.smoke('louvre', [c.louvre], { count: 16, alpha: 0.24, size0: 0.75 });
   // a thin haze of smoke under the kitchen roof, drifting to the louvre
   fx.add('kitchenHaze', [[rx, 2.4, rz + 0.9], [bx, 2.4, bz + 0.9]], 8, {
     kind: 'smoke', life: 6, rise: 5.5, spread: 1.6, size0: 0.6, size1: 2.4, wind: [0.4, 1.2], wobble: 0.3,
-    color: 0x8f8a84, color2: 0xa9a49c, alpha: 0.14, order: 3,
+    color: 0x8f8a84, color2: 0xa9a49c, alpha: 0.13, order: 3,
+  });
+  // subtle floating warm dust / hearth motes in the hall, kitchen, and king's chambers
+  fx.motes('hallMotes', [[-19.0, 3.2, -4.5]], { count: 16, jitter: [4.2, 2.2, 3.2], alpha: 0.22 });
+  fx.motes('kitchenMotes', [[-0.8, 2.2, -17.5]], { count: 14, jitter: [4.0, 1.8, 2.8], color: 0xffd28a, alpha: 0.24 });
+  fx.motes('towerMotes', [[KING.brazier[0], KING.brazier[1] + 1.0, KING.brazier[2]], [GARRISON.brazier[0], GARRISON.brazier[1] + 1.0, GARRISON.brazier[2]]], {
+    count: 8, jitter: [1.8, 1.2, 1.5], alpha: 0.2,
   });
 }

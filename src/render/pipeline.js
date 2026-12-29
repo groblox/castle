@@ -17,11 +17,11 @@ export class Pipeline {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
-    // phones have the most pixels and the least fill rate: render fewer of them to begin with
+    // phones have high-DPI screens and tighter fill rate: balance crisp ink lines with smooth FPS
     const touch = window.matchMedia('(pointer: coarse)').matches;
     this.touch = touch;
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, touch ? 1.25 : 1.5);
-    this.scale = touch ? 0.8 : 1;
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.scale = touch ? 0.9 : 1;
 
     const depth = new THREE.DepthTexture(1, 1);
     depth.type = THREE.UnsignedIntType;
@@ -147,5 +147,13 @@ export class Pipeline {
     const b = this.pickBuf;
     if (b[3] === 0) return { label: 0, kind: -1 };
     return { label: b[0] + b[1] * 256, kind: b[2] };
+  }
+
+  dispose() {
+    this.target.depthTexture?.dispose();
+    this.target.dispose();
+    this.paper.dispose();
+    this.post.dispose();
+    this.quad.geometry.dispose();
   }
 }

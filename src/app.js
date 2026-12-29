@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Pipeline } from './render/pipeline.js';
 import { shared, setFades, resetTables } from './render/material.js';
+import { clamp01, nearestMood, nextMood, overviewDistance, rayBoxExit } from './render/lighting.js';
 import { CutawayControls, DEG } from './ui/controls.js';
 import { GROUP_COUNT } from './castle/rooms.js';
 import { LABELS } from './data/labels.js';
@@ -55,6 +56,7 @@ export class App {
     this.mechs = site.createMechanisms(this);
     this.mechList = Object.values(this.mechs);
     this._followTmp = new THREE.Vector3();
+    this._pickTmp = new THREE.Vector3();
     this.audio = new Audio(this);
     this.panel = new Panel(this);
     this.roomList = new RoomList(this, document.getElementById('roomlist'));
@@ -64,18 +66,23 @@ export class App {
     document.getElementById('site-subtitle').textContent = site.subtitle;
     document.title = `${site.title}, ${site.date}: a cutaway`;
     document.getElementById('about').addEventListener('click', () => this.panel.showAbout());
-    const day = document.getElementById('daylight');
-    day.value = String(site.day ?? 0.25);
-    const setDay = () => (shared.uDay.value = Number(day.value));
-    day.addEventListener('input', setDay);
-    setDay();
+    this.dayInput = document.getElementById('daylight');
+    this.moodButtons = [...document.querySelectorAll('#moods button[data-day]')];
+    this.dayInput.addEventListener('input', () => this.setDay(Number(this.dayInput.value)));
+    for (const b of this.moodButtons) {
+      b.addEventListener('click', () => this.setDay(Number(b.dataset.day)));
+    }
+    this.setDay(site.day ?? 0.25);
     this._bindUI();
     if (new URLSearchParams(location.search).has('stats')) this._toggleStats();
 
-    window.addEventListener('resize', () => {
+    this._onResize = () => {
       this.pipeline.resize();
       this._lens();
-    });
+    };
+    window.addEventListener('resize', this._onResize);
+    this._onPageHide = () => this.dispose();
+    window.addEventListener('pagehide', this._onPageHide);
     // If the graphics driver resets, the browser takes the drawing away and (usually) gives it back.
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -93,15 +100,31 @@ export class App {
     this._slow = setTimeout(() => document.getElementById('loading').classList.add('slow'), 900);
     this.ready = false;
     this._loop = this._loop.bind(this);
+    this._raf = 0;
+    this._disposed = false;
     // compile the shaders off the main thread while the loading screen is up, rather than freezing on the first frame
     this.pipeline
       .compile()
       .catch(() => {})
       .then(() => {
+        if (this._disposed) return;
         performance.mark('castle-compiled');
         this._openAskedRoom();
-        requestAnimationFrame(this._loop);
+        this._raf = requestAnimationFrame(this._loop);
       });
+  }
+
+  /** Set daylight level (0 = dusk, 1 = bright day) and sync the slider + mood pills. */
+  setDay(value) {
+    const d = clamp01(value);
+    shared.uDay.value = d;
+    if (this.dayInput) this.dayInput.value = d.toFixed(2);
+    const active = nearestMood(d).id;
+    for (const b of this.moodButtons || []) {
+      const on = b.dataset.mood === active;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
   }
 
   /**
@@ -133,25 +156,44 @@ export class App {
 
   /** The whole-castle view, drawn back far enough to fit a tall, narrow screen. */
   _overviewView() {
-    const d = OVERVIEW.dist * Math.max(1, 1.05 / (this.camera.aspect * (1 - this.listW / window.innerWidth)));
+    const d = overviewDistance(OVERVIEW.dist, this.camera.aspect, this.listW / window.innerWidth);
     this.controls.overviewLimits.dist[1] = Math.max(240, d * 1.15);
     return { ...OVERVIEW, target: OVERVIEW.target.clone(), dist: d };
+  }
+
+  stepRoom(delta) {
+    this.tour(false);
+    const i = this.focus ? ROOMS.indexOf(this.focus) : delta > 0 ? -1 : 0;
+    this.focusRoom(ROOMS[(i + delta + ROOMS.length) % ROOMS.length].id);
+  }
+
+  _setNavVisible(showBar, showStep) {
+    this.navBar.hidden = !showBar;
+    this.backBtn.hidden = !showBar;
+    this.prevBtn.hidden = !showStep;
+    this.nextBtn.hidden = !showStep;
   }
 
   _bindUI() {
     const c = this.canvas;
     this.tooltip = document.getElementById('tooltip');
+    this.navBar = document.getElementById('nav-bar');
     this.backBtn = document.getElementById('back');
+    this.prevBtn = document.getElementById('room-prev');
+    this.nextBtn = document.getElementById('room-next');
     this.backBtn.addEventListener('click', () => {
       this.tour(false);
       this.overview();
     });
+    this.prevBtn.addEventListener('click', () => this.stepRoom(-1));
+    this.nextBtn.addEventListener('click', () => this.stepRoom(1));
     // small screens: the rooms list is a drawer, closed again by choosing a room or touching the view
     const menu = document.getElementById('menu');
     const setMenu = (open) => {
       document.body.classList.toggle('menu', open);
       menu.setAttribute('aria-expanded', String(open));
     };
+    this._setMenu = setMenu;
     menu.addEventListener('click', () => setMenu(!document.body.classList.contains('menu')));
     // choosing a room is the visitor taking over from the tour (which calls focusRoom itself, not these)
     for (const id of ['roomlist', 'minimap']) {
@@ -174,22 +216,30 @@ export class App {
       e.stopPropagation();
       this.tour(!this.touring);
     });
-    window.addEventListener('keydown', (e) => {
+    this._onKeyDown = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName ?? '')) return;
-      if (e.key === 'f') this._toggleStats();
-      if (e.key === 't') this.tour(!this.touring);
-      // step through the rooms in the order of the list
-      if (e.key === ']' || e.key === '[') {
-        this.tour(false);
-        const i = this.focus ? ROOMS.indexOf(this.focus) : e.key === ']' ? -1 : 0;
-        this.focusRoom(ROOMS[(i + (e.key === ']' ? 1 : -1) + ROOMS.length) % ROOMS.length].id);
+      const k = e.key.toLowerCase();
+      if (k === 'f') this._toggleStats();
+      if (k === 't') this.tour(!this.touring);
+      if (k === 'l') {
+        const next = nextMood(shared.uDay.value);
+        this.setDay(next.day);
+        this.toast(`Light: ${next.label}`, 1600);
       }
+      if (k === 'r' || e.key === 'Home') {
+        this.tour(false);
+        this.overview();
+      }
+      // step through the rooms in the order of the list
+      if (e.key === ']' || e.key === '[') this.stepRoom(e.key === ']' ? 1 : -1);
       if (e.key === 'Escape') {
         this.tour(false);
-        if (this.focus || this.following) this.overview();
+        if (document.body.classList.contains('menu')) setMenu(false);
+        else if (this.focus || this.following) this.overview();
         else this.panel.hide();
       }
-    });
+    };
+    window.addEventListener('keydown', this._onKeyDown);
     c.addEventListener('pointermove', (e) => {
       this.hover.x = e.clientX;
       this.hover.y = e.clientY;
@@ -271,7 +321,7 @@ export class App {
     const rect = this.canvas.getBoundingClientRect();
     let best = null;
     let bd = Infinity;
-    const v = new THREE.Vector3();
+    const v = this._pickTmp;
     for (const a of list) {
       v.copy(a.e.root.position);
       v.y += 1.0;
@@ -320,7 +370,7 @@ export class App {
     this.focus = null;
     this.focusAmtGoal = 0;
     this.fadeGoal.fill(0);
-    this.backBtn.hidden = false;
+    this._setNavVisible(true, false);
     document.body.classList.add('focused');
     this.roomList.setActive(null);
     showRoomInAddress(null);
@@ -399,7 +449,7 @@ export class App {
     this.focusAmtGoal = 0.82;
     this.fadeGoal.fill(0);
     for (const g of room.hide || []) this.fadeGoal[g] = 1;
-    this.backBtn.hidden = false;
+    this._setNavVisible(true, true);
     document.body.classList.add('focused');
     this.roomList.setActive(id);
     showRoomInAddress(id);
@@ -417,7 +467,7 @@ export class App {
     }
     this.focusAmtGoal = 0;
     this.fadeGoal.fill(0);
-    this.backBtn.hidden = true;
+    this._setNavVisible(false, false);
     document.body.classList.remove('focused');
     this.roomList.setActive(null);
     showRoomInAddress(null);
@@ -543,7 +593,8 @@ export class App {
   }
 
   _loop() {
-    requestAnimationFrame(this._loop);
+    if (this._disposed) return;
+    this._raf = requestAnimationFrame(this._loop);
     const dt = Math.min(0.05, this.clock.getDelta());
     if (this.lost) return; // nothing to draw on until the browser hands the context back
     this.time += dt;
@@ -661,18 +712,22 @@ export class App {
       p.resize();
     }
   }
-}
 
-// distance along a ray from p (inside or outside) to where it leaves box b
-function rayBoxExit(p, d, b) {
-  let tMax = Infinity;
-  for (const ax of ['x', 'y', 'z']) {
-    if (Math.abs(d[ax]) < 1e-9) continue;
-    const t1 = (b.min[ax] - p[ax]) / d[ax];
-    const t2 = (b.max[ax] - p[ax]) / d[ax];
-    tMax = Math.min(tMax, Math.max(t1, t2));
+  /** Cleanly release WebGL resources, animation frames, and global listeners. */
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    if (this._raf) cancelAnimationFrame(this._raf);
+    clearTimeout(this._slow);
+    clearTimeout(this._toastTimer);
+    window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('pagehide', this._onPageHide);
+    this.controls.dispose();
+    this.world.dispose?.();
+    this.pipeline.dispose();
+    this.renderer.dispose();
   }
-  return tMax;
 }
 
 export { ROOMS };

@@ -43,5 +43,13 @@ export function buildWorld(scene, site, opts = {}) {
       cast.update(t, dt);
       blobs.update();
     },
+    dispose() {
+      geo.dispose();
+      mat.dispose();
+      depth.material.dispose();
+      shadow.dispose();
+      fx.dispose();
+      blobs.dispose();
+    },
   };
 }
